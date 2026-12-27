@@ -21,6 +21,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `ci-config.md` lists every secret with the `gh` command to create it.
   - Files you edited are kept; re-running after `vgv add fastlane` only adds
     the deploy workflow.
+- **`--platforms android,ios,web,windows,macos,linux`** (or `mobile`,
+  `desktop`, `all`) to choose platforms without the wizard.
+- **Presets for every choice** in `vgv.yaml` / `~/.vgvrc`: `platforms`,
+  `fastlane`, `ci`, `lefthook`, `linter`, `splash`, `window`, `agents`, `seed`
+  and `icon`. Unknown settings and invalid values are reported.
+- **`vgv gen api` writes a working client**: it calls the project's
+  `HttpClient` with path, query and body, and registers itself in the
+  injector. `--stub` keeps the empty methods.
+- **`vgv add flavors` completes a project that already has some**:
+  `--flavors staging` adds only the missing one, and says which deploy files
+  to regenerate.
 - **`vgv add` covers every configuration** on an existing project, not just
   flavors: `fastlane` (lanes per detected flavor, with the project's real
   Android and iOS ids), `lefthook`, `fvm [--version]`, `icons --from <png>`
@@ -275,6 +286,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   counter smoke test was left in `test/`, but the app it tests is replaced
   (it also blocked lefthook's `pre-push`). It is removed, and projects now
   ship a real test for `AuthRepositoryImpl`.
+- **The log screen of new projects was broken since talker_flutter 5.4.0**
+  (2026-12-22): it moved to `material_ui`, builds fine and fails when opened.
+  talker is held below 5.4, and projects ship a test that opens the screen.
+- **New projects failed their own checks**: 13 analyzer infos and 53
+  unformatted files, so the lefthook pre-commit hook blocked the first commit.
+  They now start clean, and the hooks use FVM's SDK in pinned projects.
+- The generated `HttpClient` ignored the flavor's base URL, and uncaught async
+  errors were swallowed in silence.
+- The floating log button covered the options of bottom sheets.
+- `vgv gen model`: models from snake_case JSON crashed parsing their own
+  sample; reserved words, keys starting with a digit, repeated keys, mixed
+  int/double and fields missing in some items generated broken code.
+- `vgv gen api`: enums, `allOf`, maps, aliases, unquoted status codes,
+  parameters and request bodies.
+- `vgv gen feature|bloc|page`: names that are reserved words or have accents,
+  digits or several words; `user` was not wired when `admin_user` existed; a
+  failed build_runner exited 0.
+- `vgv add flavors` refused projects whose folder does not match the app id,
+  and broke the build with `$` or `'` in the app name.
+- `vgv add fvm --version` pinned versions that do not exist.
+- `output: ~/x` created a folder called `~`; a broken `vgv.yaml` and unknown
+  commands were ignored; project names and organizations that cannot build
+  (`drift`, `com.new.x`) are rejected with the reason.
+- The wizard repeated its titles on 80-column terminals, and Ctrl+C left the
+  cursor hidden.
+- iPad and Mac posters of `vgv screenshots` drew the device over the text, and
+  `--init` overwrote an edited manifest.
 - **Release builds could not be uploaded to Google Play.** They were signed
   with the debug key: the Fastlane guide mentioned `android/key.properties`,
   but nothing read it. `build.gradle(.kts)` now signs releases with it, and
