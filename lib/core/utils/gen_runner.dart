@@ -96,6 +96,16 @@ class GenRunner {
     }
   }
 
+  /// Features, blocs and pages build on vgv's core classes (Failure,
+  /// TStateless…). In any other project the result does not compile, so say it.
+  void _warnIfNoCore() {
+    const needed = 'lib/core/errors/failures.dart';
+    if (File(needed).existsSync()) return;
+    _logger.warn('This project was not created with vgv ($needed is missing): '
+        'the generated code imports its core classes and will not compile '
+        'until you add them or adapt the imports.');
+  }
+
   static const String _injectorPath = 'lib/application/injector.dart';
   static const String _routesPath = 'lib/application/routes/routes.dart';
 
@@ -230,6 +240,7 @@ class GenRunner {
     final files = FeatureGenerator().build(options);
 
     if (!_write(files, force: res['force'] as bool)) return 1;
+    _warnIfNoCore();
     await _format(files.keys);
 
     final wired = (res['wire'] as bool)
@@ -632,6 +643,7 @@ class GenRunner {
     }
 
     if (!_write(files, force: res['force'] as bool)) return 1;
+    _warnIfNoCore();
     await _format(files.keys);
     final registered = bloc != null &&
         (res['wire'] as bool) &&

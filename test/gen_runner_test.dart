@@ -46,6 +46,7 @@ void main() {
     for (final path in const <String>[
       'application/injector.dart',
       'application/routes/routes.dart',
+      'core/errors/failures.dart',
       'core/network/http_client.dart',
       'features/auth/domain/use_cases/auth_use_cases.dart',
       'features/home/domain/use_cases/home_use_cases.dart',
@@ -173,6 +174,14 @@ void main() {
     expect(await gen(<String>['page', 'Info', '--feature', 'home', '--bloc', 'Nope']), 1);
     expect(logger.output, contains('vgv gen bloc Nope --feature home'));
     expect(exists('lib/features/home/presentation/pages/info_page.dart'), isFalse);
+  });
+
+  test('warns when the project has none of the classes the code imports', () async {
+    await gen(<String>['feature', 'user']);
+    expect(logger.output, isNot(contains('not created with vgv')));
+    File(p.join(project.path, 'lib/core/errors/failures.dart')).deleteSync();
+    await gen(<String>['feature', 'other']);
+    expect(logger.output, contains('not created with vgv'));
   });
 
   group('codegen', () {
