@@ -41,12 +41,40 @@ class FlavorIconGenerator {
     if (ios1024.existsSync()) {
       return img.decodePng(ios1024.readAsBytesSync());
     }
+    // Xcode 14+ projects have a single image, under any name.
+    final single = _iosImages(projectName)
+        .where((image) => image.pixels >= 1024 && image.file.existsSync());
+    if (single.isNotEmpty) {
+      final decoded = img.decodePng(single.first.file.readAsBytesSync());
+      if (decoded != null) return decoded;
+    }
     final androidHi = File(path.join(projectName, 'android', 'app', 'src',
         'main', 'res', 'mipmap-xxxhdpi', 'ic_launcher.png'));
     if (androidHi.existsSync()) {
       return img.decodePng(androidHi.readAsBytesSync());
     }
     return null;
+  }
+
+  /// The images of the default `AppIcon` set, with their size in pixels.
+  /// Entries without a file (empty slots) are skipped; `scale` is missing in
+  /// the single-size sets.
+  List<({File file, int pixels})> _iosImages(String projectName) {
+    final set = Directory(path.join(projectName, 'ios', 'Runner',
+        'Assets.xcassets', 'AppIcon.appiconset'));
+    final contents = File(path.join(set.path, 'Contents.json'));
+    if (!contents.existsSync()) return const <({File file, int pixels})>[];
+    final json = jsonDecode(contents.readAsStringSync()) as Map<String, dynamic>;
+    return <({File file, int pixels})>[
+      for (final image in (json['images'] as List? ?? const <dynamic>[]))
+        if (image is Map && image['filename'] != null)
+          (
+            file: File(path.join(set.path, image['filename'] as String)),
+            pixels: ((double.tryParse('${image['size']}'.split('x').first) ?? 1024) *
+                    (int.tryParse('${image['scale']}'.replaceAll('x', '')) ?? 1))
+                .round(),
+          ),
+    ];
   }
 
   /// Writes a per-flavor `AppIcon-<flavor>.appiconset` mirroring the sizes of
@@ -58,19 +86,16 @@ class FlavorIconGenerator {
     if (!contentsFile.existsSync()) return;
 
     final contentsRaw = contentsFile.readAsStringSync();
-    final contents = jsonDecode(contentsRaw) as Map<String, dynamic>;
     final destDir = Directory(path.join(projectName, 'ios', 'Runner',
         'Assets.xcassets', '${iosAppIconName(flavor)}.appiconset'));
     destDir.createSync(recursive: true);
 
-    for (final image in (contents['images'] as List)) {
-      final map = image as Map<String, dynamic>;
-      final filename = map['filename'] as String?;
-      if (filename == null) continue;
-      final sizePt = double.parse((map['size'] as String).split('x').first);
-      final scale = int.parse((map['scale'] as String).replaceAll('x', ''));
-      final px = (sizePt * scale).round();
-      _writeResized(banner, File(path.join(destDir.path, filename)), px);
+    for (final image in _iosImages(projectName)) {
+      _writeResized(
+        banner,
+        File(path.join(destDir.path, path.basename(image.file.path))),
+        image.pixels,
+      );
     }
     // Same filenames, so the base Contents.json applies verbatim.
     File(path.join(destDir.path, 'Contents.json')).writeAsStringSync(contentsRaw);

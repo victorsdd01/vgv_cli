@@ -31,7 +31,8 @@ class AddRunner {
     Future<String?> Function()? flutterVersion,
   })  : _logger = logger ?? Logger(),
         _fileSystem = fileSystem ?? FileSystemDataSourceImpl(),
-        _interactive = interactive ?? stdin.hasTerminal,
+        // Both ends: mason_logger throws when stdout is piped or captured.
+        _interactive = interactive ?? (stdin.hasTerminal && stdout.hasTerminal),
         _runProcess = runProcess ?? _defaultRunProcess,
         _flutterVersion = flutterVersion ?? _defaultFlutterVersion;
 
@@ -132,41 +133,54 @@ class AddRunner {
       return 1;
     }
 
-    // Refuse to touch a project that already defines flavors: the gradle and
-    // pbxproj edits are not something to apply twice.
-    final existing = _existingAndroidFlavors();
-    if (existing.isNotEmpty && !force) {
+    final requested = _parseFlavors(flavorsArg);
+    if (requested == null) return 1;
+
+    // Only the flavors a platform lacks are added, so the edits are never
+    // applied twice and an iOS folder added later can catch up with Android.
+    final native = _nativeFlavors();
+    final declared = <String>{...native.expand((names) => names)};
+    final foreign = declared.where((n) => Flavor.tryParse(n) == null).toList();
+    if (foreign.isNotEmpty && !force) {
       _logger
-        ..err('This project already declares Android product flavors: '
-            '${existing.join(', ')}.')
-        ..info(styleDim.wrap('  vgv will not rewrite them. Remove them first, '
-            'or re-run with --force if you know what you are doing.'));
+        ..err('This project already declares its own flavors: '
+            '${foreign.join(', ')}.')
+        ..info(styleDim.wrap('  vgv only knows dev, staging and prod and will not '
+            'mix them with yours. Re-run with --force if that is what you want.'));
+      return 1;
+    }
+    List<Flavor> lacking(Iterable<Flavor> wanted) => wanted
+        .where((f) => native.any((names) =>
+            !names.map(Flavor.tryParse).whereType<Flavor>().contains(f)))
+        .toList();
+    final flavors = lacking(requested);
+    if (flavors.isEmpty || (declared.isNotEmpty && flavorsArg == null && !force)) {
+      _logger.err('This project already declares flavors: ${declared.join(', ')}.');
+      final others = lacking(Flavor.values).map((f) => f.flavorName).join(',');
+      if (others.isNotEmpty) {
+        _logger.info(styleDim.wrap(
+            '  To add what is missing: vgv add flavors --flavors $others'));
+      }
       return 1;
     }
 
-    final flavors = _parseFlavors(flavorsArg);
-    if (flavors == null) return 1;
-
-    final baseId = bundleId ?? _detectApplicationId();
+    final androidId =
+        Directory('android').existsSync() ? _detectApplicationId() : null;
+    final iosId = _detectIosBaseBundleId();
+    final detected = androidId ?? iosId;
+    if (bundleId != null && detected != null && bundleId != detected) {
+      _logger
+        ..err('This project builds with the id "$detected", not "$bundleId".')
+        ..info(styleDim.wrap('  vgv add flavors only appends a suffix per flavor. '
+            'Change the id in the project first if you want another one.'));
+      return 1;
+    }
+    final baseId = detected ?? bundleId;
     if (baseId == null) {
       _logger
         ..err('Could not detect the current application id.')
         ..info(styleDim.wrap('  Pass it explicitly: '
             'vgv add flavors --bundle-id com.example.my_app'));
-      return 1;
-    }
-
-    // configureFlavors derives the per-flavor ids from `<org>.<projectName>`,
-    // so the id has to end with the folder name for the base id to come out
-    // unchanged.
-    if (!baseId.endsWith('.${project.dirName}')) {
-      _logger
-        ..err('The application id "$baseId" does not end with the project '
-            'folder name "${project.dirName}".')
-        ..info(styleDim.wrap('  vgv derives per-flavor ids from the base id, '
-            'and cannot do that safely here.'))
-        ..info(styleDim.wrap('  Rename the folder to match the id, or pass '
-            '--bundle-id <id ending in .${project.dirName}>.'));
       return 1;
     }
 
@@ -195,7 +209,10 @@ class AddRunner {
 
     _logger.info('');
     for (final f in flavors) {
-      final id = '$baseId${f.bundleIdSuffix}';
+      // iOS ids cannot have `_`, so they often differ from the Android one.
+      final id = iosId != null && iosId != baseId
+          ? '${f.bundleId(baseId)}  iOS: ${f.bundleId(iosId)}'
+          : f.bundleId(baseId);
       final label = '${config.effectiveAppName}${f.appNameSuffix}';
       _logger.info('    ${f.displayName.padRight(12)} '
           '${label.padRight(22)} ${styleDim.wrap(id)}');
@@ -222,6 +239,17 @@ class AddRunner {
         Directory.current = original;
       }
       _writeEntryPoints(flavors, project.packageName);
+      // The edits rely on the layout `flutter create` generates; say so when a
+      // project strayed too far from it instead of reporting a success.
+      final undone = _nativeFlavors(verifyIosConfigs: true).any((names) => flavors
+          .any((f) => !names.map(Flavor.tryParse).whereType<Flavor>().contains(f)));
+      if (undone) {
+        progress.fail('Some of the native files could not be edited');
+        _logger.info(styleDim.wrap('  Check android/app/build.gradle(.kts) and the '
+            'Runner target in ios/Runner.xcodeproj: they do not look like the '
+            'ones `flutter create` generates, so finish the flavors by hand.'));
+        return 1;
+      }
       progress.complete('Flavors configured');
     } catch (e) {
       progress.fail('Could not configure flavors');
@@ -241,20 +269,34 @@ class AddRunner {
           '-t lib/main_${f.entryPoint}.dart')}');
     }
     _logger
-      ..info('  ${styleDim.wrap('Each main_<flavor>.dart just calls your existing main() — ')}')
+      ..info('  ${styleDim.wrap('Each main_<flavor>.dart calls your existing main(): ')}')
       ..info('  ${styleDim.wrap('wire your per-flavor config in there.')}')
       ..info('');
     return 0;
   }
 
   /// Minimal entry points that defer to the app's existing `main()`, so the
-  /// flavor targets resolve without assuming anything about the project.
+  /// flavor targets resolve without assuming anything about the project. In a
+  /// project created with vgv they select the environment, as its own do.
   void _writeEntryPoints(List<Flavor> flavors, String packageName) {
+    final main = File(p.join('lib', 'main.dart'));
+    final isVgv =
+        File(p.join('lib', 'application', 'config', 'app_environment.dart')).existsSync() &&
+            main.existsSync() &&
+            main.readAsStringSync().contains('AppEnvironment? environment');
     for (final f in flavors) {
       final file = File(p.join('lib', 'main_${f.entryPoint}.dart'));
       if (file.existsSync()) continue;
       file.parent.createSync(recursive: true);
-      file.writeAsStringSync('''// Entry point for the ${f.displayName} flavor.
+      file.writeAsStringSync(isVgv
+          ? '''import 'application/config/config.dart';
+import 'main.dart' as app;
+
+void main() {
+  app.main(environment: AppEnvironment.${f.environment});
+}
+'''
+          : '''// Entry point for the ${f.displayName} flavor.
 //
 // Run with:
 //   flutter run --flavor ${f.flavorName} -t lib/main_${f.entryPoint}.dart
@@ -462,12 +504,7 @@ void main() => app.main();
       return 1;
     }
 
-    String? pinned;
-    await _inParent(project, () async {
-      pinned = await const FvmGenerator()
-          .pinSdk(project.dirName, version: o['version']);
-      if (pinned != null) const FvmGenerator().configureEditor(project.dirName);
-    });
+    final pinned = o['version'] ?? await const FvmGenerator().currentFvmVersion();
     if (pinned == null) {
       _logger
         ..err('FVM has no Flutter SDK to pin.')
@@ -476,12 +513,35 @@ void main() => app.main();
     }
 
     // Downloads the SDK if needed and links .fvm/flutter_sdk for the editor.
-    final linked = await _runProcess(
-            'fvm', <String>['use', pinned!, '--force', '--skip-pub-get']) ==
-        0;
+    // Before writing anything else: a project pinned to an SDK that does not
+    // exist cannot run a single flutter command.
+    final fvmrc = File('.fvmrc');
+    final previous = fvmrc.existsSync() ? fvmrc.readAsStringSync() : null;
+    final hadFvmDir = Directory('.fvm').existsSync();
+    final progress = _logger.progress('Setting up Flutter $pinned with FVM');
+    if (await _runProcess(
+            'fvm', <String>['use', pinned, '--force', '--skip-pub-get']) !=
+        0) {
+      progress.fail('FVM could not set up Flutter $pinned');
+      if (previous != null) {
+        fvmrc.writeAsStringSync(previous);
+      } else if (fvmrc.existsSync()) {
+        fvmrc.deleteSync();
+      }
+      if (!hadFvmDir && Directory('.fvm').existsSync()) {
+        Directory('.fvm').deleteSync(recursive: true);
+      }
+      _logger.info(styleDim.wrap('  Nothing was pinned. Check the version '
+          '(fvm releases) and your connection.'));
+      return 1;
+    }
+    progress.complete('Flutter $pinned is ready');
+    await _inParent(project, () async {
+      await const FvmGenerator().pinSdk(project.dirName, version: pinned);
+      const FvmGenerator().configureEditor(project.dirName);
+    });
     _done('Pinned to Flutter $pinned', <String>[
       '.fvmrc, .vscode/settings.json (dart.flutterSdkPath) and .fvm/ ignored.',
-      if (!linked) 'Could not link the SDK yet — run: fvm use $pinned',
     ], next: <String>[
       'fvm flutter run',
     ]);
@@ -758,16 +818,39 @@ void main() => app.main();
   /// falling back to the iOS schemes), in canonical order.
   List<Flavor> _detectFlavors() {
     final names = <String>{..._existingAndroidFlavors()};
-    final schemes = Directory(
-        p.join('ios', 'Runner.xcodeproj', 'xcshareddata', 'xcschemes'));
-    if (names.isEmpty && schemes.existsSync()) {
-      for (final f in schemes.listSync()) {
-        final name = p.basenameWithoutExtension(f.path);
-        if (name != 'Runner') names.add(name);
-      }
-    }
+    if (names.isEmpty) names.addAll(_iosSchemes());
     final found = names.map(Flavor.tryParse).whereType<Flavor>().toSet();
     return Flavor.values.where(found.contains).toList();
+  }
+
+  /// The iOS schemes besides the stock `Runner`.
+  List<String> _iosSchemes() {
+    final schemes = Directory(
+        p.join('ios', 'Runner.xcodeproj', 'xcshareddata', 'xcschemes'));
+    if (!schemes.existsSync()) return const <String>[];
+    return <String>[
+      for (final f in schemes.listSync())
+        if (p.extension(f.path) == '.xcscheme' &&
+            p.basenameWithoutExtension(f.path) != 'Runner')
+          p.basenameWithoutExtension(f.path),
+    ];
+  }
+
+  /// The flavors each mobile platform the project has declares.
+  ///
+  /// With [verifyIosConfigs] an iOS flavor also needs its build configurations
+  /// in the Xcode project, not only its scheme.
+  List<Set<String>> _nativeFlavors({bool verifyIosConfigs = false}) {
+    final pbx = File(p.join('ios', 'Runner.xcodeproj', 'project.pbxproj'));
+    var ios = _iosSchemes();
+    if (verifyIosConfigs && pbx.existsSync()) {
+      final project = pbx.readAsStringSync();
+      ios = ios.where((n) => project.contains('name = "Release-$n";')).toList();
+    }
+    return <Set<String>>[
+      if (Directory('android').existsSync()) _existingAndroidFlavors().toSet(),
+      if (pbx.existsSync()) ios.toSet(),
+    ];
   }
 
   /// The production iOS bundle id: with flavors every build configuration has
@@ -931,11 +1014,16 @@ void main() => app.main();
     for (final name in <String>['build.gradle.kts', 'build.gradle']) {
       final file = File(p.join('android', 'app', name));
       if (!file.existsSync()) continue;
-      final block = _braceBlock(file.readAsStringSync(), 'productFlavors');
-      if (block == null) continue;
+      final source = file
+          .readAsStringSync()
+          .replaceAll(RegExp(r'/\*.*?\*/', dotAll: true), '')
+          .replaceAll(RegExp(r'^\s*//.*$', multiLine: true), '');
+      final body = _braceBlock(source, 'productFlavors');
+      if (body == null) continue;
+      final block = _topLevel(body);
       // `create("dev") {` (Kotlin DSL) or `dev {` (Groovy).
       final re = RegExp(
-        r'create\(\s*["' "'" r']([A-Za-z]\w*)["' "'" r']\s*\)\s*\{'
+        r'(?:create|register)\(\s*["' "'" r']([A-Za-z]\w*)["' "'" r']\s*\)\s*\{'
         r'|^\s*([A-Za-z]\w*)\s*\{',
         multiLine: true,
       );
@@ -946,6 +1034,19 @@ void main() => app.main();
           .toList();
     }
     return const <String>[];
+  }
+
+  /// [block] without what is inside its own nested braces, so the `ndk { }` of
+  /// a flavor is not taken for another one.
+  String _topLevel(String block) {
+    final out = StringBuffer();
+    var depth = 0;
+    for (final c in block.split('')) {
+      if (c == '}') depth--;
+      if (depth == 0) out.write(c);
+      if (c == '{') depth++;
+    }
+    return out.toString();
   }
 
   /// The body of `<keyword> { ... }`, matched by balancing braces so the scan
@@ -979,7 +1080,7 @@ void main() => app.main();
           .firstMatch(manifest.readAsStringSync())
           ?.group(1);
       if (label != null && label.isNotEmpty) {
-        if (!label.startsWith('@')) return label;
+        if (!label.startsWith('@')) return _unescapeXml(label);
         final resource = label.split('/').last;
         final strings = File(p.join(
             'android', 'app', 'src', 'main', 'res', 'values', 'strings.xml'));
@@ -987,8 +1088,13 @@ void main() => app.main();
           final value = RegExp('<string name="$resource">([^<]*)</string>')
               .firstMatch(strings.readAsStringSync())
               ?.group(1);
-          if (value != null && value.trim().isNotEmpty) return value.trim();
+          if (value != null && value.trim().isNotEmpty) {
+            return _unescapeResource(_unescapeXml(value.trim()));
+          }
         }
+        // Defined per flavor in gradle, which is what vgv does.
+        final fromGradle = _appNameFromGradle(resource);
+        if (fromGradle != null) return fromGradle;
       }
     }
 
@@ -1002,12 +1108,48 @@ void main() => app.main();
             ?.trim();
         // `$(PRODUCT_NAME)` and friends are placeholders, not a real name.
         if (value != null && value.isNotEmpty && !value.contains(r'$(')) {
-          return value;
+          return _unescapeXml(value);
         }
       }
     }
     return null;
   }
+
+  /// The name in `resValue("string", "app_name", "…")`, without the suffix the
+  /// flavors add.
+  String? _appNameFromGradle(String resource) {
+    for (final name in <String>['build.gradle.kts', 'build.gradle']) {
+      final file = File(p.join('android', 'app', name));
+      if (!file.existsSync()) continue;
+      final literal = RegExp(
+              'resValue\\W+string["\']\\W+$resource["\']\\s*,\\s*"((?:[^"\\\\]|\\\\.)*)"')
+          .firstMatch(file.readAsStringSync())
+          ?.group(1);
+      if (literal == null) continue;
+      var value = _unescapeResource(
+          literal.replaceAllMapped(RegExp(r'\\(.)'), (m) => m.group(1)!));
+      for (final f in Flavor.values) {
+        final suffix = f.appNameSuffix;
+        if (suffix.isNotEmpty && value.endsWith(suffix)) {
+          value = value.substring(0, value.length - suffix.length);
+          break;
+        }
+      }
+      if (value.trim().isNotEmpty) return value.trim();
+    }
+    return null;
+  }
+
+  static String _unescapeXml(String value) => value
+      .replaceAll('&apos;', "'")
+      .replaceAll('&quot;', '"')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&amp;', '&');
+
+  /// `Victor\\'s` → `Victor's`: Android string resources escape quotes.
+  static String _unescapeResource(String value) =>
+      value.replaceAllMapped(RegExp(r'\\(.)'), (m) => m.group(1)!);
 
   /// Settles on the display name the flavors will be built from: the flag if
   /// given, otherwise what the project already uses — confirmed with you, so

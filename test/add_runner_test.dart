@@ -47,6 +47,9 @@ void main() {
     File('${dir.path}/android/app/build.gradle.kts').writeAsStringSync(content);
   }
 
+  String readGradle() =>
+      File('${dir.path}/android/app/build.gradle.kts').readAsStringSync();
+
   group('vgv add', () {
     test('no subcommand prints usage and fails', () async {
       expect(await runAdd(dir, <String>[]), 1);
@@ -83,10 +86,21 @@ void main() {
       expect(await runAdd(dir, <String>['flavors', '--flavors', 'dev,qa']), 1);
     });
 
-    test('refuses when the app id does not end with the folder name', () async {
+    test('works when the app id does not end with the folder name', () async {
       writePubspec('app');
-      writeGradle('android { defaultConfig { applicationId = "com.x.other" } }');
-      expect(await runAdd(dir, <String>['flavors']), 1);
+      writeGradle('android {\n    defaultConfig { applicationId = "com.x.other" }\n'
+          '    buildTypes { release { } }\n}\n');
+      expect(await runAdd(dir, <String>['flavors']), 0);
+      final gradle = readGradle();
+      expect(gradle, contains('applicationIdSuffix = ".dev"'));
+      expect(gradle, contains('applicationId = "com.x.other"'));
+    });
+
+    test('refuses a --bundle-id the project does not build with', () async {
+      writePubspec('app');
+      writeGradle('android { defaultConfig { applicationId = "com.x.app" } }');
+      expect(await runAdd(dir, <String>['flavors', '--bundle-id', 'com.y.app']), 1);
+      expect(readGradle(), isNot(contains('productFlavors')));
     });
 
     test('refuses when the app id cannot be detected', () async {
@@ -108,6 +122,84 @@ android {
 ''');
       expect(await runAdd(dir, <String>['flavors']), 1);
     });
+  });
+
+  group('vgv add flavors · projects that already have some', () {
+    const gradleWithTwo = '''
+android {
+    defaultConfig { applicationId = "com.x.app" }
+    flavorDimensions += "env"
+    productFlavors {
+        create("dev") {
+            dimension = "env"
+            applicationIdSuffix = ".dev"
+            ndk { abiFilters += "arm64-v8a" }
+            resValue("string", "app_name", "Mi App Dev")
+        }
+        create("prod") {
+            dimension = "env"
+            resValue("string", "app_name", "Mi App")
+        }
+    }
+    buildTypes { release { } }
+}
+''';
+
+    setUp(() {
+      writePubspec('app');
+      writeGradle(gradleWithTwo);
+      File('${dir.path}/android/app/src/main/AndroidManifest.xml')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('<application android:label="@string/app_name"/>');
+    });
+
+    test('adds only the missing one, in the same dimension', () async {
+      expect(await runAdd(dir, <String>['flavors', '--flavors', 'staging']), 0);
+      final gradle = readGradle();
+      expect('create("dev")'.allMatches(gradle).length, 1);
+      expect('create("prod")'.allMatches(gradle).length, 1);
+      expect(gradle, contains('''        create("staging") {
+            dimension = "env"
+            applicationIdSuffix = ".stage"
+            resValue("string", "app_name", "Mi App Stage")
+        }
+    }
+    buildTypes'''));
+      // resValue needs the build feature, which this project did not enable.
+      expect(gradle, contains('buildFeatures {\n        resValues = true\n    }'));
+      expect(File('${dir.path}/lib/main_staging.dart').existsSync(), isTrue);
+      expect(File('${dir.path}/lib/main_dev.dart').existsSync(), isFalse);
+    });
+
+    test('never reports success without adding anything', () async {
+      expect(await runAdd(dir, <String>['flavors', '--flavors', 'dev,prod']), 1);
+      expect(await runAdd(dir, <String>['flavors', '--flavors', 'dev', '--force']), 1);
+      expect(readGradle(), gradleWithTwo);
+    });
+
+    test('does not mix with flavors of its own', () async {
+      writeGradle(gradleWithTwo.replaceAll('"dev"', '"free"'));
+      expect(await runAdd(dir, <String>['flavors', '--flavors', 'staging']), 1);
+      expect(readGradle(), isNot(contains('staging')));
+    });
+
+    test('selects the environment in a project created with vgv', () async {
+      File('${dir.path}/lib/application/config/app_environment.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('enum Environment { dev }');
+      File('${dir.path}/lib/main.dart').writeAsStringSync(
+          'Future<void> main({AppEnvironment? environment}) async {}');
+      expect(await runAdd(dir, <String>['flavors', '--flavors', 'staging']), 0);
+      // Without it main() falls back to production.
+      expect(File('${dir.path}/lib/main_staging.dart').readAsStringSync(),
+          contains('app.main(environment: AppEnvironment.staging);'));
+    });
+  });
+
+  test('a build.gradle that cannot be edited is a failure', () async {
+    writePubspec('app');
+    writeGradle('applicationId = "com.x.app"');
+    expect(await runAdd(dir, <String>['flavors']), 1);
   });
 
   group('vgv add flavors · app name', () {
@@ -157,6 +249,13 @@ android {
           0);
       expect(logger.asked.any((String m) => m.startsWith('Keep ')), isFalse);
       expect(gradle(), contains('"app_name", "Forzado Dev"'));
+    });
+
+    test('is escaped for Android resources and for Gradle', () async {
+      scaffold(label: 'Victor&apos;s \$hop &amp; &quot;Co&quot;');
+      expect(await runAdd(dir, <String>['flavors', '--flavors', 'prod']), 0);
+      expect(gradle(), contains(
+          r'''resValue("string", "app_name", "Victor\\'s \$hop & \\\"Co\\\"")'''));
     });
 
     test('falls back to the folder name when nothing declares one', () async {

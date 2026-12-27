@@ -1998,56 +1998,38 @@ key.properties
   }
 
   /// Injects `flavorDimensions` + `productFlavors` into a Kotlin DSL
-  /// (`build.gradle.kts`) `android { }` block, right before `buildTypes`.
+  /// (`build.gradle.kts`) `android { }` block, right before `buildTypes`. When
+  /// the project has product flavors already, only the missing ones are added.
   void _injectKotlinFlavors(
     File gradle,
     List<Flavor> flavors,
     String appName,
   ) {
-    var content = gradle.readAsStringSync();
-    if (content.contains('productFlavors')) return; // idempotent
+    final content = gradle.readAsStringSync();
+    String entry(Flavor flavor, String dimension) => <String>[
+          '        create("${flavor.flavorName}") {',
+          '            dimension = "$dimension"',
+          if (flavor.bundleIdSuffix.isNotEmpty)
+            '            applicationIdSuffix = "${flavor.bundleIdSuffix}"',
+          '            resValue("string", "app_name", ${_gradleResource('$appName${flavor.appNameSuffix}')})',
+          '        }\n',
+        ].join('\n');
 
-    final block = StringBuffer()
-      // resValue(...) requires the resValues build feature, which AGP 8+
-      // disables by default.
-      ..writeln('    buildFeatures {')
-      ..writeln('        resValues = true')
-      ..writeln('    }')
-      ..writeln('    flavorDimensions += "environment"')
-      ..writeln('    productFlavors {');
-    for (final flavor in flavors) {
-      block.writeln('        create("${flavor.flavorName}") {');
-      block.writeln('            dimension = "environment"');
-      if (flavor.bundleIdSuffix.isNotEmpty) {
-        block.writeln(
-          '            applicationIdSuffix = "${flavor.bundleIdSuffix}"',
-        );
-      }
-      block.writeln(
-        '            resValue("string", "app_name", "$appName${flavor.appNameSuffix}")',
-      );
-      block.writeln('        }');
-    }
-    block
-      ..writeln('    }')
-      ..writeln();
-
-    final flavorBlock = block.toString();
-    final anchor = RegExp(r'\n([ \t]*)buildTypes');
-    if (anchor.hasMatch(content)) {
-      content = content.replaceFirstMapped(
-        anchor,
-        (m) => '\n$flavorBlock${m.group(1)}buildTypes',
-      );
-    } else {
-      // Fallback: insert before the final closing brace of the file.
-      final lastBrace = content.lastIndexOf('}');
-      if (lastBrace != -1) {
-        content =
-            '${content.substring(0, lastBrace)}$flavorBlock${content.substring(lastBrace)}';
-      }
-    }
-    gradle.writeAsStringSync(content);
+    gradle.writeAsStringSync(
+      _addMissingFlavors(content, flavors, entry, resValues: 'resValues = true') ??
+          _insertFlavorBlock(
+            content,
+            // resValue(...) requires the resValues build feature, which AGP 8+
+            // disables by default.
+            '    buildFeatures {\n'
+            '        resValues = true\n'
+            '    }\n'
+            '    flavorDimensions += "environment"\n'
+            '    productFlavors {\n'
+            '${flavors.map((f) => entry(f, 'environment')).join()}'
+            '    }\n\n',
+          ),
+    );
   }
 
   /// Injects flavors into a Groovy (`build.gradle`) `android { }` block.
@@ -2056,49 +2038,108 @@ key.properties
     List<Flavor> flavors,
     String appName,
   ) {
-    var content = gradle.readAsStringSync();
-    if (content.contains('productFlavors')) return; // idempotent
+    final content = gradle.readAsStringSync();
+    String entry(Flavor flavor, String dimension) => <String>[
+          '        ${flavor.flavorName} {',
+          '            dimension "$dimension"',
+          if (flavor.bundleIdSuffix.isNotEmpty)
+            '            applicationIdSuffix "${flavor.bundleIdSuffix}"',
+          '            resValue "string", "app_name", ${_gradleResource('$appName${flavor.appNameSuffix}')}',
+          '        }\n',
+        ].join('\n');
 
-    final block = StringBuffer()
-      // resValue(...) requires the resValues build feature, which AGP 8+
-      // disables by default.
-      ..writeln('    buildFeatures {')
-      ..writeln('        resValues true')
-      ..writeln('    }')
-      ..writeln('    flavorDimensions "environment"')
-      ..writeln('    productFlavors {');
-    for (final flavor in flavors) {
-      block.writeln('        ${flavor.flavorName} {');
-      block.writeln('            dimension "environment"');
-      if (flavor.bundleIdSuffix.isNotEmpty) {
-        block.writeln(
-          '            applicationIdSuffix "${flavor.bundleIdSuffix}"',
-        );
-      }
-      block.writeln(
-        '            resValue "string", "app_name", "$appName${flavor.appNameSuffix}"',
-      );
-      block.writeln('        }');
+    gradle.writeAsStringSync(
+      _addMissingFlavors(content, flavors, entry, resValues: 'resValues true') ??
+          _insertFlavorBlock(
+            content,
+            // resValue(...) requires the resValues build feature, which AGP 8+
+            // disables by default.
+            '    buildFeatures {\n'
+            '        resValues true\n'
+            '    }\n'
+            '    flavorDimensions "environment"\n'
+            '    productFlavors {\n'
+            '${flavors.map((f) => entry(f, 'environment')).join()}'
+            '    }\n\n',
+          ),
+    );
+  }
+
+  static final RegExp _productFlavors =
+      RegExp(r'^([ \t]*)productFlavors\s*\{', multiLine: true);
+
+  /// Adds the flavors that the existing `productFlavors { }` block lacks, in
+  /// the dimension it already uses. Null when there is no such block.
+  String? _addMissingFlavors(
+    String content,
+    List<Flavor> flavors,
+    String Function(Flavor flavor, String dimension) entry, {
+    required String resValues,
+  }) {
+    final start = _productFlavors.firstMatch(content);
+    if (start == null) return null;
+    var depth = 1;
+    var end = start.end; // one past the closing brace, after the loop
+    for (; end < content.length && depth > 0; end++) {
+      if (content[end] == '{') depth++;
+      if (content[end] == '}') depth--;
     }
-    block
-      ..writeln('    }')
-      ..writeln();
+    if (depth > 0) return content; // unbalanced: not something to edit blindly
+    final block = content.substring(start.end, end - 1);
+    // `create("dev") {` (Kotlin DSL) or `dev {` (Groovy).
+    final missing = flavors
+        .where((f) => !RegExp(
+              '(?:create\\(\\s*["\']|^\\s*)${f.flavorName}["\'\\s)]*\\{',
+              multiLine: true,
+            ).hasMatch(block))
+        .toList();
+    if (missing.isEmpty) return content;
 
-    final flavorBlock = block.toString();
+    final dimension = RegExp('\\bdimension\\s*=?\\s*["\']([^"\']+)["\']')
+            .firstMatch(block)
+            ?.group(1) ??
+        'environment';
+    final indent = start.group(1)!;
+    // The new entries name the app with resValue(…), off by default in AGP 8+.
+    final feature = content.contains('resValues')
+        ? ''
+        : '${indent}buildFeatures {\n$indent    $resValues\n$indent}\n';
+    return '${content.substring(0, start.start)}$feature'
+        '${content.substring(start.start, start.end)}'
+        '${block.trimRight()}\n'
+        '${missing.map((f) => entry(f, dimension)).join()}'
+        '$indent${content.substring(end - 1)}';
+  }
+
+  /// Inserts [flavorBlock] right before `buildTypes`.
+  String _insertFlavorBlock(String content, String flavorBlock) {
     final anchor = RegExp(r'\n([ \t]*)buildTypes');
     if (anchor.hasMatch(content)) {
-      content = content.replaceFirstMapped(
+      return content.replaceFirstMapped(
         anchor,
         (m) => '\n$flavorBlock${m.group(1)}buildTypes',
       );
-    } else {
-      final lastBrace = content.lastIndexOf('}');
-      if (lastBrace != -1) {
-        content =
-            '${content.substring(0, lastBrace)}$flavorBlock${content.substring(lastBrace)}';
-      }
     }
-    gradle.writeAsStringSync(content);
+    // Fallback: insert before the final closing brace of the file.
+    final lastBrace = content.lastIndexOf('}');
+    if (lastBrace == -1) return content;
+    return '${content.substring(0, lastBrace)}$flavorBlock${content.substring(lastBrace)}';
+  }
+
+  /// [value] as a double-quoted Gradle literal (Kotlin or Groovy) holding an
+  /// Android string resource. Two layers of escaping: aapt fails on a bare `'`,
+  /// and both languages interpolate `$`.
+  String _gradleResource(String value) {
+    var resource = value
+        .replaceAll(r'\', r'\\')
+        .replaceAll("'", r"\'")
+        .replaceAll('"', r'\"');
+    if (resource.startsWith(RegExp('[@?]'))) resource = '\\$resource';
+    final literal = resource
+        .replaceAll(r'\', r'\\')
+        .replaceAll('"', r'\"')
+        .replaceAll(r'$', r'\$');
+    return '"$literal"';
   }
 
   /// Points the AndroidManifest label to the per-flavor `app_name` resource.
@@ -2134,15 +2175,22 @@ key.properties
     _patchIosInfoPlistDisplayName(iosDir);
 
     var pbx = pbxFile.readAsStringSync();
-    final firstFlavor = config.flavors.first.flavorName;
-    if (pbx.contains('/* Debug-$firstFlavor */')) return; // idempotent
+    // Idempotent: a project that has some of them only gets the missing ones.
+    final flavors = config.flavors
+        .where((f) => !pbx.contains('/* Debug-${f.flavorName} */'))
+        .toList();
+    if (flavors.isEmpty) return;
 
     final appName = config.effectiveAppName;
     final baseBundleId = _iosBaseBundleId(pbx) ??
         '${config.organizationName}.${config.projectName}';
     const buildTypes = ['Debug', 'Release', 'Profile'];
 
-    var seed = 0;
+    // Continue after the ids of the flavors a previous run added.
+    var seed = RegExp(r'\bFF([0-9A-F]{22})\b')
+        .allMatches(pbx)
+        .map((m) => int.tryParse(m.group(1)!, radix: 16) ?? -1)
+        .fold<int>(0, (next, id) => id >= next ? id + 1 : next);
     String nextId() => _pbxId(seed++);
 
     // 1) Create xcconfig files + PBXFileReference / group entries.
@@ -2150,7 +2198,7 @@ key.properties
     final xcconfigRefIds = <String, String>{}; // "Debug-dev" -> fileRef id
     final fileRefLines = <String>[];
     final groupChildLines = <String>[];
-    for (final flavor in config.flavors) {
+    for (final flavor in flavors) {
       for (final buildType in buildTypes) {
         final cfgName = '$buildType-${flavor.flavorName}';
         File(path.join(flutterDir.path, '$cfgName.xcconfig')).writeAsStringSync(
@@ -2189,7 +2237,9 @@ key.properties
         final block = _xcBuildConfigBlock(pbx, memberId);
         if (block.isEmpty) continue;
         final buildType = _configName(block);
-        for (final flavor in config.flavors) {
+        // Only the stock configurations: not the ones of another flavor.
+        if (!buildTypes.contains(buildType)) continue;
+        for (final flavor in flavors) {
           final newId = nextId();
           final cfgName = '$buildType-${flavor.flavorName}';
           var clone = block
@@ -2244,7 +2294,7 @@ key.properties
       path.join(iosDir.path, 'Runner.xcodeproj', 'xcshareddata', 'xcschemes'),
     );
     schemesDir.createSync(recursive: true);
-    for (final flavor in config.flavors) {
+    for (final flavor in flavors) {
       File(path.join(schemesDir.path, '${flavor.flavorName}.xcscheme'))
           .writeAsStringSync(_iosSchemeContent(flavor.flavorName));
     }

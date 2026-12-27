@@ -3,10 +3,10 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../../domain/entities/project_config.dart';
+import 'dart_names.dart';
 
 /// Appends `  <name>: <version>` under `dependencies:` / `dev_dependencies:` in
-/// the generated pubspec, unless already present. Best-effort (no-op if the
-/// section header isn't found).
+/// the pubspec, unless already present. Adds the section when it is missing.
 void addPubspecDependency(String projectRoot, String name, String version,
     {bool dev = false}) {
   final file = File(p.join(projectRoot, 'pubspec.yaml'));
@@ -14,8 +14,11 @@ void addPubspecDependency(String projectRoot, String name, String version,
   var s = file.readAsStringSync();
   if (RegExp('^  $name:', multiLine: true).hasMatch(s)) return;
   final header = dev ? 'dev_dependencies:' : 'dependencies:';
-  if (!s.contains('$header\n')) return;
-  s = s.replaceFirst('$header\n', '$header\n  $name: $version\n');
+  // Anchored: a bare `dependencies:` also matches inside `dev_dependencies:`.
+  final section = RegExp('^$header[ \\t]*(#.*)?\\r?\\n', multiLine: true);
+  s = section.hasMatch(s)
+      ? s.replaceFirstMapped(section, (m) => '${m[0]}  $name: $version\n')
+      : '${s.trimRight()}\n\n$header\n  $name: $version\n';
   file.writeAsStringSync(s);
 }
 
@@ -146,7 +149,7 @@ class DesktopWindowGenerator {
     await windowManager.waitUntilReadyToShow(
       WindowOptions(
         minimumSize: const Size(400, 600),
-        title: '{{TITLE}}',
+        title: {{TITLE}},
       ),
       () async {
         await windowManager.show();
@@ -157,7 +160,7 @@ class DesktopWindowGenerator {
 ''';
     s = s.replaceFirst(
       ensure,
-      block.replaceFirst('{{TITLE}}', config.effectiveAppName),
+      block.replaceFirst('{{TITLE}}', dartString(config.effectiveAppName)),
     );
     main.writeAsStringSync(s);
     addPubspecDependency(root, 'window_manager', '^0.4.3');

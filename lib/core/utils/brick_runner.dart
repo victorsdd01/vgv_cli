@@ -15,7 +15,7 @@ import 'vgv_config.dart';
 class BrickRunner {
   BrickRunner({Logger? logger, bool? interactive})
       : _logger = logger ?? Logger(),
-        _interactive = interactive ?? stdin.hasTerminal;
+        _interactive = interactive ?? (stdin.hasTerminal && stdout.hasTerminal);
 
   final Logger _logger;
   final bool _interactive;

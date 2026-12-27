@@ -247,6 +247,46 @@ void main() {
     });
   });
 
+  group('vgv add fvm', () {
+    Future<int> addFvm(Directory project, {required int fvmExit}) async {
+      final original = Directory.current;
+      Directory.current = project;
+      try {
+        return await AddRunner(
+          logger: Logger(level: Level.quiet),
+          interactive: false,
+          // What `fvm use` leaves behind even when it fails.
+          runProcess: (executable, args) async {
+            File('.fvmrc').writeAsStringSync('{"flutter": "${args[1]}"}');
+            Directory('.fvm').createSync();
+            return fvmExit;
+          },
+        ).run(<String>['fvm', '--version', '9.9.9', '--force']);
+      } finally {
+        Directory.current = original;
+      }
+    }
+
+    test('pins nothing when FVM cannot set up that version', () async {
+      final project = fakeProject();
+      expect(await addFvm(project, fvmExit: 1), 1);
+      expect(exists(project, '.fvmrc'), isFalse);
+      expect(exists(project, '.fvm'), isFalse);
+      expect(exists(project, '.vscode'), isFalse);
+
+      File(p.join(project.path, '.fvmrc')).writeAsStringSync('{"flutter": "3.47.5"}');
+      expect(await addFvm(project, fvmExit: 1), 1);
+      expect(read(project, '.fvmrc'), '{"flutter": "3.47.5"}');
+    });
+
+    test('pins it when FVM can', () async {
+      final project = fakeProject();
+      expect(await addFvm(project, fvmExit: 0), 0);
+      expect(read(project, '.fvmrc'), contains('9.9.9'));
+      expect(read(project, '.vscode/settings.json'), contains('.fvm/flutter_sdk'));
+    });
+  }, skip: Process.runSync('which', <String>['fvm']).exitCode != 0 ? 'needs fvm' : null);
+
   test('unknown subcommand fails', () async {
     expect(await runAdd(fakeProject(), <String>['nope']), 1);
   });
