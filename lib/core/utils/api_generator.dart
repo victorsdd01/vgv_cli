@@ -380,7 +380,7 @@ class _Schemas {
   String? render(String snake) {
     final classes = StringBuffer();
     final enums = StringBuffer();
-    var renamed = false;
+    var annotated = false;
     for (final name in _schemas.keys) {
       final values = _enumValues(_schemas[name]!);
       if (values != null) {
@@ -392,7 +392,7 @@ class _Schemas {
       final fields = _fields(name);
       if (fields == null) continue;
       final source = _renderClass(_names[name]!, fields);
-      renamed = renamed || source.contains('@JsonKey(');
+      annotated = annotated || source.contains('@Json');
       classes
         ..writeln()
         ..write(source);
@@ -400,9 +400,9 @@ class _Schemas {
     if (classes.isEmpty && enums.isEmpty) return null;
 
     final buf = StringBuffer();
-    // `@JsonKey` on a freezed constructor parameter is the documented way to
-    // rename a field, but the analyzer flags the target.
-    if (renamed) buf.writeln('// ignore_for_file: invalid_annotation_target\n');
+    // The documented way to configure JSON in a freezed class is to annotate
+    // its constructor and parameters, but the analyzer flags those targets.
+    if (annotated) buf.writeln('// ignore_for_file: invalid_annotation_target\n');
     buf.writeln("import 'package:freezed_annotation/freezed_annotation.dart';");
     // An enum on its own generates nothing, so the parts would not exist.
     if (classes.isNotEmpty) {
@@ -416,14 +416,23 @@ class _Schemas {
 
   String _renderClass(String cls, _Fields fields) {
     final taken = <String>{};
+    // A field that is optional but not nullable must be left out when it has
+    // no value: the API rejects a null there.
+    final omitsNull = fields.properties.entries
+        .any((e) => !fields.required.contains(e.key) && !_nullable(e.value));
     final buf = StringBuffer()
       ..writeln('@freezed')
-      ..writeln('abstract class $cls with _\$$cls {')
-      ..writeln('  const factory $cls({');
+      ..writeln('abstract class $cls with _\$$cls {');
+    if (omitsNull) buf.writeln('  @JsonSerializable(includeIfNull: false)');
+    buf.writeln('  const factory $cls({');
     fields.properties.forEach((key, schema) {
       final field = uniqueName(dartFieldName(key), taken);
       final dart = type(schema).dart;
-      final jsonKey = field == key ? '' : '@JsonKey(name: ${dartString(key)}) ';
+      final options = <String>[
+        if (field != key) 'name: ${dartString(key)}',
+        if (omitsNull && _nullable(schema)) 'includeIfNull: true',
+      ];
+      final jsonKey = options.isEmpty ? '' : '@JsonKey(${options.join(', ')}) ';
       if (dart == 'dynamic') {
         buf.writeln('    $jsonKey$dart $field,');
       } else if (fields.required.contains(key) && !_nullable(schema)) {

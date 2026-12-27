@@ -158,8 +158,16 @@ void main() {
       expect(pet, contains('required String name,'));
       expect(pet, contains("@JsonKey(name: 'class') String? classValue,"));
       expect(pet, contains('required int id,'));
-      expect(pet, contains('    String? nick,')); // required but nullable
+      expect(pet, contains(' String? nick,')); // required but nullable
       expect(pet, contains('StatusModel? status,'));
+    });
+
+    test('only sends null where the API accepts it', () {
+      final pet = models.substring(models.indexOf('abstract class PetModel'));
+      expect(pet, contains('  @JsonSerializable(includeIfNull: false)\n  const factory'));
+      expect(pet, contains('@JsonKey(includeIfNull: true) String? nick,'));
+      expect(pet, contains('    StatusModel? status,'));
+      expect(models, startsWith('// ignore_for_file: invalid_annotation_target'));
     });
 
     test('maps, aliases and unknown references get a type that exists', () {
