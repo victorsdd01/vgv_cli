@@ -268,6 +268,8 @@ class FlutterRunner {
       get.fail('The dependencies do not resolve with Flutter ${target.version}');
       _printTail(resolved);
       await _restore(backup, pinned);
+      // Brings back the .dart_tool the editor and the old SDK work with.
+      await _run(before.executable, before.flutter(<String>['pub', 'get']));
       _logger.info(styleDim.wrap(
           '  Update the packages it names in pubspec.yaml, commit, and try again.'));
       return 1;
@@ -354,7 +356,7 @@ class FlutterRunner {
           'Flutter updates the native projects on the first build.'));
     if (hasGit && !dirty) {
       final sdk = pinned == null
-          ? 'rm -rf .fvmrc .fvm'
+          ? 'rm -rf .fvmrc .fvm${backup.had('.vscode/settings.json') ? '' : ' .vscode/settings.json'}'
           : 'fvm use ${current.version} --force';
       _logger.info(styleDim.wrap('  To undo it: git restore . && $sdk'));
     }
@@ -495,6 +497,8 @@ class _Backup {
 
   final Map<String, String?> _files;
   final bool _hadFvmDir;
+
+  bool had(String path) => _files[path] != null;
 
   void restore() {
     _files.forEach((path, content) {

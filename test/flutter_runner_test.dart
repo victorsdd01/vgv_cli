@@ -123,6 +123,8 @@ void main() {
     expect(exists('.fvmrc'), isFalse);
     expect(exists('.vscode/settings.json'), isFalse);
     expect(Directory(p.join(dir.path, '.fvm')).existsSync(), isFalse);
+    // With the SDK it had, so the editor keeps working.
+    expect(tools.calls.last, 'flutter pub get');
   });
 
   test('keeps the migration but fails when the code needs work', () async {
