@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
 import '../../domain/entities/project_config.dart';
@@ -51,12 +52,36 @@ class IconSetGenerator {
       ..writeln('  android: ${targets.contains('android')}')
       ..writeln('  ios: ${targets.contains('ios')}');
     if (targets.contains('ios')) buf.writeln('  remove_alpha_ios: true');
+    // Without an adaptive icon, Android 8+ shrinks it inside a white circle.
+    if (targets.contains('android')) {
+      buf
+        ..writeln('  adaptive_icon_background: "${_cornerColor(src)}"')
+        ..writeln('  adaptive_icon_foreground: "assets/icon/app_icon.png"');
+    }
     for (final platform in const <String>['web', 'windows', 'macos']) {
       if (targets.contains(platform)) buf.write(generate(platform));
     }
     File(p.join(root, 'flutter_launcher_icons.yaml'))
         .writeAsStringSync(buf.toString());
     addPubspecDependency(root, 'flutter_launcher_icons', '^0.14.1', dev: true);
+  }
+
+  /// The color of the icon's corner, to extend it past its edges; white when
+  /// it is transparent or cannot be read.
+  String _cornerColor(File icon) {
+    try {
+      final corner = img.decodePng(icon.readAsBytesSync())!.convert(numChannels: 4).getPixel(0, 0);
+      if (corner.aNormalized == 1) {
+        final hex = <num>[corner.rNormalized, corner.gNormalized, corner.bNormalized]
+            .map((c) => (c * 255).round().toRadixString(16).padLeft(2, '0'))
+            .join()
+            .toUpperCase();
+        return '#$hex';
+      }
+    } catch (_) {
+      // Not a PNG this decoder reads: the tool will report it.
+    }
+    return '#FFFFFF';
   }
 }
 

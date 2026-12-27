@@ -31,7 +31,36 @@ class FlavorIconGenerator {
       final banner = buildBannerIcon(master, flavor);
       _writeIosIcons(projectName, flavor, banner);
       _writeAndroidIcons(projectName, flavor, banner);
+      _writeAdaptiveIcons(projectName, flavor);
     }
+  }
+
+  /// Redraws the flavor icons from the current one, after
+  /// `flutter_launcher_icons` replaced it. That tool also points every iOS
+  /// build configuration at the default icon, so each flavor gets its own back.
+  Future<void> refresh({
+    required String projectName,
+    required List<Flavor> flavors,
+  }) async {
+    await generate(projectName: projectName, flavors: flavors);
+    final pbx = File(
+        path.join(projectName, 'ios', 'Runner.xcodeproj', 'project.pbxproj'));
+    if (!pbx.existsSync()) return;
+    var content = pbx.readAsStringSync();
+    for (final flavor in flavors.where((f) => f != Flavor.production)) {
+      final name = iosAppIconName(flavor);
+      final icons = Directory(path.join(projectName, 'ios', 'Runner',
+          'Assets.xcassets', '$name.appiconset'));
+      if (!icons.existsSync()) continue;
+      content = content.replaceAllMapped(
+        RegExp('/\\* \\w+-${flavor.flavorName} \\*/ = \\{\\s*'
+            'isa = XCBuildConfiguration;[\\s\\S]*?\\n\\t\\t\\};'),
+        (block) => block[0]!.replaceAll(
+            RegExp('ASSETCATALOG_COMPILER_APPICON_NAME = [^;]+;'),
+            'ASSETCATALOG_COMPILER_APPICON_NAME = "$name";'),
+      );
+    }
+    pbx.writeAsStringSync(content);
   }
 
   /// Loads the highest-resolution source icon (iOS 1024, else Android xxxhdpi).
@@ -112,6 +141,66 @@ class FlavorIconGenerator {
           flavor.flavorName, 'res', 'mipmap-${entry.key}', 'ic_launcher.png'));
       _writeResized(banner, file, entry.value);
     }
+  }
+
+  /// Android 8+ uses the adaptive icon when the app has one, and ignores the
+  /// PNGs above. The flavor gets the same layers with the ribbon on top.
+  void _writeAdaptiveIcons(String projectName, Flavor flavor) {
+    final src = path.join(projectName, 'android', 'app', 'src');
+    final mainRes = Directory(path.join(src, 'main', 'res'));
+    if (!mainRes.existsSync()) return;
+    final flavorRes = path.join(src, flavor.flavorName, 'res');
+    var adaptive = false;
+    for (final dir in mainRes.listSync().whereType<Directory>()) {
+      final folder = path.basename(dir.path);
+      if (!folder.startsWith('mipmap-anydpi')) continue;
+      for (final name in const <String>['ic_launcher.xml', 'ic_launcher_round.xml']) {
+        final icon = File(path.join(dir.path, name));
+        if (!icon.existsSync()) continue;
+        final withRibbon = _addRibbonLayer(icon.readAsStringSync());
+        if (withRibbon == null) continue;
+        File(path.join(flavorRes, folder, name))
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync(withRibbon);
+        adaptive = true;
+      }
+    }
+    if (!adaptive) return;
+    // A layer is 108dp and the launcher shows about the 72dp in the middle.
+    const layer = 432, visible = 288;
+    final canvas = img.Image(width: layer, height: layer, numChannels: 4);
+    img.compositeImage(
+      canvas,
+      buildBannerIcon(
+          img.Image(width: visible, height: visible, numChannels: 4), flavor),
+      dstX: (layer - visible) ~/ 2,
+      dstY: (layer - visible) ~/ 2,
+    );
+    File(path.join(flavorRes, 'drawable-xxxhdpi', '$_ribbonDrawable.png'))
+      ..parent.createSync(recursive: true)
+      ..writeAsBytesSync(img.encodePng(canvas));
+  }
+
+  static const String _ribbonDrawable = 'ic_launcher_flavor_ribbon';
+
+  /// [xml] with the ribbon over its foreground, or null when it has none.
+  static String? _addRibbonLayer(String xml) {
+    String layers(String original) => '<foreground>\n'
+        '        <layer-list>\n'
+        '            $original\n'
+        '            <item android:drawable="@drawable/$_ribbonDrawable" />\n'
+        '        </layer-list>\n'
+        '    </foreground>';
+    final reference = RegExp(
+        r'<foreground\s+android:drawable\s*=\s*"([^"]+)"\s*(?:/>|>\s*</foreground>)');
+    if (reference.hasMatch(xml)) {
+      return xml.replaceFirstMapped(
+          reference, (m) => layers('<item android:drawable="${m[1]}" />'));
+    }
+    final inline = RegExp(r'<foreground\s*>([\s\S]*?)</foreground>');
+    if (!inline.hasMatch(xml)) return null;
+    return xml.replaceFirstMapped(
+        inline, (m) => layers('<item>${m[1]!.trim()}</item>'));
   }
 
   // Android launcher densities → pixel size (base 48dp).

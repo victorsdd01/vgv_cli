@@ -77,6 +77,12 @@ void main() {
     await addFlavors(const <Flavor>[Flavor.dev, Flavor.production]);
     expect(pbx(), before);
 
+    // The flavor's entry point, unless the target is outside lib/.
+    final xcconfig = file('ios/Flutter/Release-prod.xcconfig').readAsStringSync();
+    expect(xcconfig, contains('\nVGV_ENTRY_lib=lib/main_production.dart\n'));
+    expect(xcconfig, contains('\nVGV_ENTRY_=lib/main_production.dart\n'));
+    expect(xcconfig, contains(r'FLUTTER_TARGET=$(VGV_ENTRY_$(inherited:dir:'));
+
     await addFlavors(Flavor.values);
     for (final name in <String>['Debug-dev', 'Debug-staging', 'Release-prod']) {
       expect(count(name), 2, reason: name);
@@ -114,5 +120,78 @@ void main() {
 
     final dev = file('ios/Runner/Assets.xcassets/AppIcon-dev.appiconset/icon.png');
     expect(img.decodePng(dev.readAsBytesSync())!.width, 1024);
+  });
+
+  test('icons: every flavor gets its own back after flutter_launcher_icons', () async {
+    file('ios/Runner.xcodeproj/project.pbxproj')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(_pbxproj());
+    Directory(p.join(root, 'ios', 'Flutter')).createSync();
+    const set = 'ios/Runner/Assets.xcassets/AppIcon.appiconset';
+    void master(img.Color color) => file('$set/icon.png')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(img.encodePng(
+          img.Image(width: 1024, height: 1024)..clear(color)));
+    master(img.ColorRgb8(0, 0, 255));
+    file('$set/Contents.json').writeAsStringSync(
+        '{"images": [{"filename": "icon.png", "size": "1024x1024"}]}');
+    await addFlavors(Flavor.values);
+
+    // What the tool does: another icon, and one name for every configuration.
+    final pbx = file('ios/Runner.xcodeproj/project.pbxproj');
+    final before = pbx.readAsStringSync();
+    pbx.writeAsStringSync(before.replaceAll(
+        RegExp('(ASSETCATALOG_COMPILER_APPICON_NAME) = [^;]+;'),
+        'ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;'));
+    master(img.ColorRgb8(255, 0, 0));
+    await const FlavorIconGenerator()
+        .refresh(projectName: root, flavors: Flavor.values);
+
+    List<String> names(String content) =>
+        RegExp('ASSETCATALOG_COMPILER_APPICON_NAME = "?([^";]+)')
+            .allMatches(content)
+            .map((m) => m[1]!)
+            .toList();
+    expect(names(pbx.readAsStringSync()), names(before));
+    expect(names(before).toSet(), <String>{'AppIcon', 'AppIcon-dev', 'AppIcon-staging'});
+    final dev = img.decodePng(
+        file('ios/Runner/Assets.xcassets/AppIcon-dev.appiconset/icon.png')
+            .readAsBytesSync())!;
+    expect(dev.getPixel(10, 10).r, 255);
+  });
+
+  test('icons: an adaptive icon gets the ribbon as a layer', () async {
+    const res = 'android/app/src/main/res';
+    file('$res/mipmap-xxxhdpi/ic_launcher.png')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(img.encodePng(img.Image(width: 192, height: 192)));
+    file('$res/mipmap-anydpi-v26/ic_launcher.xml')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('''<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/bg"/>
+    <foreground android:drawable="@drawable/fg"/>
+</adaptive-icon>''');
+    file('$res/mipmap-anydpi-v26/ic_launcher_round.xml').writeAsStringSync(
+        '''<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <foreground>
+        <inset android:drawable="@drawable/fg" android:inset="16%" />
+    </foreground>
+</adaptive-icon>''');
+
+    await const FlavorIconGenerator().generate(
+        projectName: root, flavors: const <Flavor>[Flavor.dev, Flavor.production]);
+
+    const dev = 'android/app/src/dev/res';
+    final icon = file('$dev/mipmap-anydpi-v26/ic_launcher.xml').readAsStringSync();
+    expect(icon, contains('<background android:drawable="@color/bg"/>'));
+    expect(icon, contains('<item android:drawable="@drawable/fg" />'));
+    expect(icon, contains('<item android:drawable="@drawable/ic_launcher_flavor_ribbon" />'));
+    expect(file('$dev/mipmap-anydpi-v26/ic_launcher_round.xml').readAsStringSync(),
+        contains('<item><inset android:drawable="@drawable/fg" android:inset="16%" /></item>'));
+    final ribbon = img.decodePng(
+        file('$dev/drawable-xxxhdpi/ic_launcher_flavor_ribbon.png').readAsBytesSync())!;
+    expect(ribbon.width, 432);
+    expect(ribbon.getPixel(216, 216).a, 0); // the app's own icon shows through
+    expect(Directory(p.join(root, 'android/app/src/prod')).existsSync(), isFalse);
   });
 }

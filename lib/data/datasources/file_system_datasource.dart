@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:vgv_cli/core/templates/template_generator.dart';
 import 'package:vgv_cli/core/utils/flavor_icon_generator.dart';
+import 'package:vgv_cli/core/utils/launch_config.dart';
 import 'package:path/path.dart' as path;
 import '../../core/templates/dependency_versions.dart';
 import '../../domain/entities/project_config.dart';
@@ -1821,40 +1822,11 @@ class AppLocalizationsSetup {
     settingsJsonFile.writeAsStringSync(settingsContent);
 
     // Create launch.json
-    final launchJsonPath = path.join(projectName, '.vscode', 'launch.json');
-    final launchJsonFile = File(launchJsonPath);
-    
-    final entries = <String>[];
-    for (final flavor in flavors) {
-      for (final mode in const ['debug', 'profile', 'release']) {
-        final suffix = mode == 'debug'
-            ? ''
-            : ' - ${mode[0].toUpperCase()}${mode.substring(1)}';
-        final name = '$projectName (${flavor.displayName})$suffix';
-        // `--flavor` only applies to native mobile targets; web and
-        // Windows/Linux desktop reject it, so omit the arg there.
-        final argsLine = nativeFlavors
-            ? '\n      "args": ["--flavor", "${flavor.flavorName}"],'
-            : '';
-        entries.add('''    {
-      "name": "$name",
-      "request": "launch",
-      "type": "dart",
-      "program": "lib/main_${flavor.entryPoint}.dart",$argsLine
-      "flutterMode": "$mode"
-    }''');
-      }
-    }
-
-    final content = '''{
-  "version": "0.2.0",
-  "configurations": [
-${entries.join(',\n')}
-  ]
-}
-''';
-
-    launchJsonFile.writeAsStringSync(content);
+    File(path.join(projectName, '.vscode', 'launch.json')).writeAsStringSync(
+        const LaunchConfig()
+            .render(projectName, flavors,
+                nativeFlavors: nativeFlavors,
+                macos: Directory(path.join(projectName, 'macos')).existsSync()));
   }
 
   @override
@@ -2368,7 +2340,15 @@ key.properties
     final lower = buildType.toLowerCase();
     return '#include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.$lower-${flavor.flavorName}.xcconfig"\n'
         '#include "Generated.xcconfig"\n'
-        'FLUTTER_TARGET=lib/main_${flavor.entryPoint}.dart\n'
+        // The flavor decides the entry point, whatever Generated.xcconfig has
+        // left from another run: a prod archive must never ship main_dev. The
+        // exception are targets outside lib/, such as integration tests. The
+        // name of the target's folder picks the variable; if there is none, it
+        // keeps the target.
+        'VGV_ENTRY_lib=lib/main_${flavor.entryPoint}.dart\n'
+        'VGV_ENTRY_=lib/main_${flavor.entryPoint}.dart\n'
+        r'FLUTTER_TARGET=$(VGV_ENTRY_$(inherited:dir:standardizepath:file:c99extidentifier):default=$(inherited))'
+        '\n'
         'ASSETCATALOG_COMPILER_APPICON_NAME=${FlavorIconGenerator.iosAppIconName(flavor)}\n'
         'PRODUCT_BUNDLE_IDENTIFIER=${flavor.bundleId(baseBundleId)}\n'
         'BUNDLE_DISPLAY_NAME=$appName${flavor.appNameSuffix}\n';

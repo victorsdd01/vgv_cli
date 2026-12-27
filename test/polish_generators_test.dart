@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:vgv_cli/core/utils/polish_generators.dart';
@@ -43,6 +44,29 @@ void main() {
     expect(yaml, contains('  web:'));
     expect(yaml, contains('  macos:'));
     expect(yaml, isNot(contains('windows')));
+  });
+
+  test('the Android icon extends the color of its corner', () async {
+    Future<String> background(img.Image icon) async {
+      final root = Directory.systemTemp.createTempSync('vgv_adaptive_');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final master = File(p.join(root.path, 'master.png'))
+        ..writeAsBytesSync(img.encodePng(icon));
+      await const IconSetGenerator().generate(ProjectConfig(
+        projectName: root.path,
+        organizationName: 'com.acme',
+        stateManagement: StateManagementType.bloc,
+        architecture: ArchitectureType.cleanArchitecture,
+        iconMasterPath: master.path,
+      ));
+      return RegExp('adaptive_icon_background: "(.*)"')
+          .firstMatch(File(p.join(root.path, 'flutter_launcher_icons.yaml'))
+              .readAsStringSync())![1]!;
+    }
+
+    final solid = img.Image(width: 8, height: 8)..clear(img.ColorRgb8(30, 60, 200));
+    expect(await background(solid), '#1E3CC8');
+    expect(await background(img.Image(width: 8, height: 8, numChannels: 4)), '#FFFFFF');
   });
 
   group('addPubspecDependency', () {

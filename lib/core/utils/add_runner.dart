@@ -9,8 +9,10 @@ import 'agent_rules_generator.dart';
 import 'android_signing.dart';
 import 'ci_generator.dart';
 import 'fastlane_generator.dart';
+import 'flavor_icon_generator.dart';
 import 'flutter_toolchain.dart';
 import 'fvm_generator.dart';
+import 'launch_config.dart';
 import 'lefthook_generator.dart';
 import 'polish_generators.dart';
 import 'theme_seed_generator.dart';
@@ -227,6 +229,7 @@ class AddRunner {
       }
     }
 
+    var launchable = false;
     final progress = _logger.progress('Configuring flavors');
     try {
       // configureFlavors builds its paths as <projectName>/android|ios, so it
@@ -239,6 +242,9 @@ class AddRunner {
         Directory.current = original;
       }
       _writeEntryPoints(flavors, project.packageName);
+      launchable = const LaunchConfig().add(
+          File(p.join('.vscode', 'launch.json')), project.dirName, flavors,
+          macos: Directory('macos').existsSync());
       // The edits rely on the layout `flutter create` generates; say so when a
       // project strayed too far from it instead of reporting a success.
       final undone = _nativeFlavors(verifyIosConfigs: true).any((names) => flavors
@@ -261,7 +267,8 @@ class AddRunner {
       ..info('')
       ..info(green.wrap('  ✓ Added ${flavors.length} flavor(s)')!)
       ..info('  ${styleDim.wrap('Android product flavors, iOS build configs + schemes,')}')
-      ..info('  ${styleDim.wrap('per-flavor launcher icons, and lib/main_<flavor>.dart.')}')
+      ..info('  ${styleDim.wrap('per-flavor launcher icons, lib/main_<flavor>.dart'
+          '${launchable ? ' and .vscode/launch.json' : ''}.')}')
       ..info('')
       ..info(styleBold.wrap('  Next')!);
     for (final f in flavors) {
@@ -599,10 +606,22 @@ void main() => app.main();
 
     final generated = await _pubGetThen(
         <String>['run', 'flutter_launcher_icons'], 'Generating launcher icons');
+    final flavors = _nativeFlavors()
+        .expand((names) => names)
+        .map(Flavor.tryParse)
+        .whereType<Flavor>()
+        .toSet()
+        .toList();
+    if (generated && flavors.isNotEmpty) {
+      await const FlavorIconGenerator()
+          .refresh(projectName: '.', flavors: flavors);
+    }
     _done(generated ? 'Launcher icons generated' : 'Icon config added',
         <String>[
       'assets/icon/app_icon.png + flutter_launcher_icons.yaml for: '
           '${config.flutterPlatforms.join(', ')}.',
+      if (generated && flavors.any((f) => f != Flavor.production))
+        'Every flavor has it, with its ribbon.',
       if (!generated) 'Generate them: dart run flutter_launcher_icons',
     ]);
     return 0;
