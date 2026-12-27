@@ -25,6 +25,10 @@ class ProjectConfig {
   /// Whether to scaffold lefthook git hooks (pre-commit: format/analyze/test).
   final bool includeLefthook;
 
+  /// Whether to scaffold GitHub Actions (CI, plus a deploy workflow when
+  /// Fastlane is included).
+  final bool includeCi;
+
   /// Brand seed color as a 6-digit hex (no leading #), e.g. `4B60AA`. When set,
   /// the generated Material 3 theme uses `ColorScheme.fromSeed` with it. Null =
   /// keep the default blue.
@@ -63,6 +67,7 @@ class ProjectConfig {
     this.flavors = const [Flavor.dev, Flavor.staging, Flavor.production],
     this.includeFastlane = false,
     this.includeLefthook = false,
+    this.includeCi = false,
     this.seedColorHex,
     this.iconMasterPath,
     this.includeSplash = false,
@@ -184,7 +189,7 @@ class ProjectConfig {
 
   @override
   String toString() {
-    return 'ProjectConfig(projectName: $projectName, organizationName: $organizationName, stateManagement: $stateManagement, architecture: $architecture, includeGoRouter: $includeGoRouter, includeLinterRules: $includeLinterRules, includeFreezed: $includeFreezed, platforms: $platforms, mobilePlatform: $mobilePlatform, desktopPlatform: $desktopPlatform, customDesktopPlatforms: $customDesktopPlatforms, outputDirectory: $outputDirectory, skipGitInit: $skipGitInit, flavors: $flavors, includeFastlane: $includeFastlane, includeLefthook: $includeLefthook, seedColorHex: $seedColorHex, iconMasterPath: $iconMasterPath, includeSplash: $includeSplash, desktopWindow: $desktopWindow, aiAgents: $aiAgents)';
+    return 'ProjectConfig(projectName: $projectName, organizationName: $organizationName, stateManagement: $stateManagement, architecture: $architecture, includeGoRouter: $includeGoRouter, includeLinterRules: $includeLinterRules, includeFreezed: $includeFreezed, platforms: $platforms, mobilePlatform: $mobilePlatform, desktopPlatform: $desktopPlatform, customDesktopPlatforms: $customDesktopPlatforms, outputDirectory: $outputDirectory, skipGitInit: $skipGitInit, flavors: $flavors, includeFastlane: $includeFastlane, includeLefthook: $includeLefthook, includeCi: $includeCi, seedColorHex: $seedColorHex, iconMasterPath: $iconMasterPath, includeSplash: $includeSplash, desktopWindow: $desktopWindow, aiAgents: $aiAgents)';
   }
 
   @override
@@ -207,6 +212,7 @@ class ProjectConfig {
         other.flavors == flavors &&
         other.includeFastlane == includeFastlane &&
         other.includeLefthook == includeLefthook &&
+        other.includeCi == includeCi &&
         other.seedColorHex == seedColorHex &&
         other.iconMasterPath == iconMasterPath &&
         other.includeSplash == includeSplash &&
@@ -232,6 +238,7 @@ class ProjectConfig {
         flavors.hashCode ^
         includeFastlane.hashCode ^
         includeLefthook.hashCode ^
+        includeCi.hashCode ^
         seedColorHex.hashCode ^
         iconMasterPath.hashCode ^
         includeSplash.hashCode ^

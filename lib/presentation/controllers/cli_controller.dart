@@ -18,6 +18,7 @@ class CliController {
     bool noGit = false,
     List<Flavor>? flavors,
     bool? fastlane,
+    bool? ci,
   }) async {
     _printWelcomeMessage();
 
@@ -30,6 +31,7 @@ class CliController {
     var includeFastlane = fastlane != null && platforms.contains(PlatformType.mobile)
         ? fastlane
         : _getFastlaneChoice(platforms);
+    var includeCi = ci ?? _getCiChoice(withDeploy: includeFastlane);
     var includeLefthook = _getLefthookChoice();
     var seedColorHex = _getSeedColor();
     var iconMasterPath = _getIconMaster();
@@ -57,6 +59,7 @@ class CliController {
           flavors: selectedFlavors,
           includeFastlane: includeFastlane,
           includeLefthook: includeLefthook,
+          includeCi: includeCi,
           seedColorHex: seedColorHex,
           iconMasterPath: iconMasterPath,
           includeSplash: includeSplash,
@@ -82,7 +85,7 @@ class CliController {
       const fields = <String>[
         'Project name', 'Organization', 'Platforms', 'Flavors', 'Fastlane',
         'Lefthook', 'Brand color', 'App icon', 'Splash', 'Desktop window',
-        'AI agents', 'Linter rules', '← Back',
+        'AI agents', 'Linter rules', 'GitHub Actions', '← Back',
       ];
       final f = _selectOne('${lightCyan.wrap('?')} What do you want to change?', fields);
       switch (f) {
@@ -110,6 +113,8 @@ class CliController {
           aiAgents = _getAiAgents();
         case 11:
           includeLinterRules = _getLinterRulesChoice();
+        case 12:
+          includeCi = _getCiChoice(withDeploy: includeFastlane);
         default:
           break; // ← Back: just re-show the summary
       }
@@ -128,6 +133,7 @@ class CliController {
     bool quickMode = false,
     List<Flavor>? flavors,
     bool fastlane = false,
+    bool ci = false,
   }) async {
     _printWelcomeMessage();
 
@@ -183,6 +189,7 @@ class CliController {
       skipGitInit: noGit,
       flavors: flavors ?? const [Flavor.dev, Flavor.staging, Flavor.production],
       includeFastlane: fastlane,
+      includeCi: ci,
     );
 
     _printConfigurationSummary(config);
@@ -569,6 +576,17 @@ class CliController {
     );
   }
 
+  /// GitHub Actions: CI always; the deploy workflow comes with Fastlane.
+  bool _getCiChoice({required bool withDeploy}) {
+    final what = withDeploy
+        ? 'analyze, test and build on every PR, deploy with Fastlane'
+        : 'analyze, test and build on every PR';
+    return _logger.confirm(
+      '${lightCyan.wrap('?')} Add GitHub Actions ($what)?',
+      defaultValue: false,
+    );
+  }
+
   /// Asks for an optional brand (seed) color for the Material 3 theme.
   /// Returns a 6-digit hex (no #) or null to keep the default.
   String? _getSeedColor() {
@@ -675,6 +693,9 @@ class CliController {
     }
     if (config.includeFastlane) {
       _logger.info('  ${label('Fastlane:')}      ${value('Play Store / App Store')}');
+    }
+    if (config.includeCi) {
+      _logger.info('  ${label('CI/CD:')}         ${value(config.includeFastlane && config.usesNativeFlavors ? 'GitHub Actions (CI + deploy)' : 'GitHub Actions (CI)')}');
     }
     if (config.includeLefthook) {
       _logger.info('  ${label('Lefthook:')}      ${value('pre-commit / pre-push hooks')}');
@@ -796,6 +817,16 @@ class CliController {
 
       if (config.includeFastlane) {
         await _reportFastlaneTooling(config.projectName);
+      }
+
+      if (config.includeCi) {
+        _logger
+          ..info(styleDim.wrap('  GitHub Actions (see ci-config.md):'))
+          ..info('    CI runs on the first push to GitHub.');
+        if (config.includeFastlane && config.usesNativeFlavors) {
+          _logger.info('    Deploy needs the store secrets listed in ci-config.md.');
+        }
+        _logger.info('');
       }
 
       if (config.includeLefthook) {

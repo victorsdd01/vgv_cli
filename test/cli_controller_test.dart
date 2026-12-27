@@ -88,6 +88,18 @@ void main() {
       expect(without.created?.includeFastlane, isFalse);
     });
 
+    test('--ci reaches the config; off by default', () async {
+      final withFlag = _FakeRepository();
+      await controller(withFlag)
+          .runWithFlags(projectName: 'ok_app', quickMode: true, ci: true);
+      expect(withFlag.created?.includeCi, isTrue);
+
+      final without = _FakeRepository();
+      await controller(without)
+          .runWithFlags(projectName: 'ok_app', quickMode: true);
+      expect(without.created?.includeCi, isFalse);
+    });
+
     test('Flutter missing → 1', () async {
       final code = await controller(
         _FakeRepository(flutterInstalled: false),

@@ -97,11 +97,11 @@ vgv screenshots frames --cloud      # biblioteca de frames desde el CDN → ~/.v
 vgv screenshots <manifest>  # render batch (Python + Pillow)
 vgv doctor                  # chequeo del toolchain
 vgv deps                    # audita los pins de dependencias vs pub.dev
-vgv add flavors             # agrega flavors nativos a un proyecto YA existente
+vgv add <ci|flavors|fastlane|lefthook|fvm|icons|splash|seed|agents|window>  # suma UNA configuración a un proyecto YA existente
 vgv config init|show        # presets (vgv.yaml / ~/.vgvrc)
 ```
 
-Flags: `--help/-h`, `--version/-v`, `--update/-u`, `--quick/-q`, `--name/-n`, `--org`, `--output/-o`, `--flavors`, `--no-git`, `--dry-run`, `--fvm/--no-fvm`.
+Flags: `--help/-h`, `--version/-v`, `--update/-u`, `--quick/-q`, `--name/-n`, `--org`, `--output/-o`, `--flavors`, `--no-git`, `--dry-run`, `--fvm/--no-fvm`, `--fastlane`, `--ci`.
 
 `--flavors <lista>` (ej. `dev,staging,prod`) permite elegir flavors **sin** modo interactivo (por defecto los 3); tokens tolerantes (`dev/development`, `stg/stage/staging`, `prod/production`); token inválido → error + `exit(1)`. También sirve como pre-selección en modo interactivo (salta el prompt de flavors). Además `--org/-o/--no-git` ahora se honran aunque caigas a interactivo (antes se ignoraban).
 

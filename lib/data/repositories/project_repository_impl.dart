@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import '../../core/utils/agent_rules_generator.dart';
+import '../../core/utils/ci_generator.dart';
 import '../../core/utils/fastlane_generator.dart';
 import '../../core/utils/lefthook_generator.dart';
 import '../../core/utils/polish_generators.dart';
@@ -154,6 +155,16 @@ class ProjectRepositoryImpl implements ProjectRepository {
 
     // Scaffold lefthook git hooks (format/analyze on commit) if requested.
     await const LefthookGenerator().generate(config);
+
+    // GitHub Actions. After Fastlane: the deploy workflow runs its lanes.
+    if (config.includeCi) {
+      await const CiGenerator().generate(
+        config,
+        flavors: config.flavors,
+        flutterVersion:
+            await _toolchain.flutterVersion(workingDirectory: config.projectName),
+      );
+    }
 
     // Apply the brand seed color to the Material 3 theme, if chosen.
     await const ThemeSeedGenerator().generate(config);

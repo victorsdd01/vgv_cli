@@ -6,6 +6,8 @@ import 'package:path/path.dart' as p;
 import '../../data/datasources/file_system_datasource.dart';
 import '../../domain/entities/project_config.dart';
 import 'agent_rules_generator.dart';
+import 'android_signing.dart';
+import 'ci_generator.dart';
 import 'fastlane_generator.dart';
 import 'flutter_toolchain.dart';
 import 'fvm_generator.dart';
@@ -26,10 +28,12 @@ class AddRunner {
     FileSystemDataSource? fileSystem,
     bool? interactive,
     Future<int> Function(String executable, List<String> args)? runProcess,
+    Future<String?> Function()? flutterVersion,
   })  : _logger = logger ?? Logger(),
         _fileSystem = fileSystem ?? FileSystemDataSourceImpl(),
         _interactive = interactive ?? stdin.hasTerminal,
-        _runProcess = runProcess ?? _defaultRunProcess;
+        _runProcess = runProcess ?? _defaultRunProcess,
+        _flutterVersion = flutterVersion ?? _defaultFlutterVersion;
 
   final Logger _logger;
   final FileSystemDataSource _fileSystem;
@@ -38,6 +42,12 @@ class AddRunner {
   /// Runs a tool (flutter, dart, fvm) in the current directory and returns its
   /// exit code. Injectable so tests don't spawn real toolchains.
   final Future<int> Function(String executable, List<String> args) _runProcess;
+
+  /// Version of the Flutter SDK this project uses. Injectable for tests.
+  final Future<String?> Function() _flutterVersion;
+
+  static Future<String?> _defaultFlutterVersion() async =>
+      (await FlutterToolchain.resolve()).flutterVersion();
 
   static Future<int> _defaultRunProcess(
       String executable, List<String> args) async {
@@ -60,6 +70,8 @@ class AddRunner {
         return _flavors(rest);
       case 'fastlane':
         return _fastlane(rest);
+      case 'ci':
+        return _ci(rest);
       case 'lefthook':
         return _lefthook(rest);
       case 'fvm':
@@ -319,6 +331,86 @@ void main() => app.main();
       'cd android && bundle exec fastlane deploy_${flavors.first.flavorName}',
     ]);
     return 0;
+  }
+
+  // ---- ci -------------------------------------------------------------
+
+  Future<int> _ci(List<String> args) async {
+    final o = _Opts(args);
+    final project = _resolveProject();
+    if (project == null) return 1;
+
+    final flavors = _detectFlavors();
+    final version = await _flutterVersion();
+    final config = _config(
+      project,
+      _detectPlatforms(),
+      flavors: flavors.isEmpty ? null : flavors,
+    );
+    late CiResult result;
+    await _inParent(project, () async {
+      result = await const CiGenerator().generate(
+        config,
+        flavors: flavors,
+        flutterVersion: version,
+        force: o.force,
+      );
+    });
+    if (result.written.isEmpty) {
+      _logger
+        ..err('This project already has: ${result.kept.join(', ')}.')
+        ..info(styleDim.wrap('  Re-run with --force to overwrite.'));
+      return 1;
+    }
+
+    _done('GitHub Actions configured', <String>[
+      ...result.written,
+      if (result.kept.isNotEmpty)
+        'Kept as they were (--force overwrites): ${result.kept.join(', ')}',
+      if (result.signing == AndroidSigningResult.configured)
+        'android/app: release builds now sign with android/key.properties.',
+    ], next: <String>[
+      'git add -A && git commit -m "ci: add GitHub Actions" && git push',
+    ]);
+
+    if (!result.deploy) {
+      _logger
+        ..info('  ${styleDim.wrap('Only CI for now: deploying uses Fastlane lanes per flavor. To get it:')}')
+        ..info('    ${lightCyan.wrap(flavors.isEmpty ? 'vgv add flavors && vgv add fastlane && vgv add ci' : 'vgv add fastlane && vgv add ci')}')
+        ..info('');
+    } else {
+      _logger
+        ..info('  ${styleDim.wrap('Deploy needs the store secrets listed in ci-config.md.')}')
+        ..info('');
+    }
+    if (result.signing == AndroidSigningResult.unsupported) {
+      _logger.warn('Could not set up release signing in android/app/build.gradle: '
+          'make the release build read android/key.properties before deploying.');
+    }
+    if (result.outdatedIosFastfile) {
+      _logger.warn('ios/fastlane/Fastfile cannot sign on CI yet. Regenerate it '
+          'with: vgv add fastlane --force');
+    }
+    final gitRoot = _gitRoot();
+    if (gitRoot != null && !p.equals(gitRoot, Directory.current.path)) {
+      _logger.warn('GitHub only runs workflows from the repository root '
+          '($gitRoot): move .github there and set the working directory.');
+    }
+    return 0;
+  }
+
+  /// The enclosing git repository, or null outside of one. `.git` is a file
+  /// in worktrees and submodules.
+  String? _gitRoot() {
+    var dir = Directory.current.absolute;
+    while (true) {
+      if (FileSystemEntity.typeSync(p.join(dir.path, '.git')) !=
+          FileSystemEntityType.notFound) {
+        return dir.path;
+      }
+      if (dir.parent.path == dir.path) return null;
+      dir = dir.parent;
+    }
   }
 
   // ---- lefthook -------------------------------------------------------
@@ -997,6 +1089,7 @@ void main() => app.main();
       ..info('')
       ..info('  ${cmd('vgv add flavors')}   ${dim('[--flavors dev,staging,prod] [--app-name N] [--bundle-id ID]')}')
       ..info('  ${cmd('vgv add fastlane')}  ${dim('Play Store / App Store lanes per flavor (needs flavors)')}')
+      ..info('  ${cmd('vgv add ci')}        ${dim('GitHub Actions: CI, plus deploy per flavor with Fastlane')}')
       ..info('  ${cmd('vgv add lefthook')}  ${dim('format + analyze on commit, tests on push')}')
       ..info('  ${cmd('vgv add fvm')}       ${dim('[--version 3.47.5]  pin the Flutter SDK + editor setup')}')
       ..info('  ${cmd('vgv add icons')}     ${dim('--from icon.png  launcher icons for every platform')}')
