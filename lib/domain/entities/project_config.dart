@@ -1,3 +1,6 @@
+import '../../core/templates/dependency_versions.dart';
+import '../../core/utils/dart_names.dart';
+
 /// Represents the configuration for a Flutter project
 class ProjectConfig {
   final String projectName;
@@ -175,17 +178,65 @@ class ProjectConfig {
       baseBundleId.substring(0, baseBundleId.length - projectName.length - 1);
 
   /// Validates project name format
-  static bool isValidProjectName(String name) {
-    return RegExp(r'^[a-z][a-z0-9_]*$').hasMatch(name);
+  static bool isValidProjectName(String name) => projectNameProblem(name) == null;
+
+  /// Why [name] cannot be the project name, or null when it can.
+  static String? projectNameProblem(String name) {
+    if (!RegExp(r'^[a-z][a-z0-9_]*$').hasMatch(name)) {
+      return 'It must start with a lowercase letter and only use a-z, 0-9 and _.';
+    }
+    if (dartReservedWords.contains(name)) {
+      return '"$name" is a reserved word in Dart.';
+    }
+    // pub cannot resolve a package that depends on one with its own name.
+    if (_flutterPackages.contains(name) || kAllPinnedVersions.containsKey(name)) {
+      return 'The project uses a package called "$name", and a package cannot '
+          'depend on itself.';
+    }
+    return null;
   }
+
+  /// Packages every Flutter app gets through the SDK, besides the pinned ones.
+  static const Set<String> _flutterPackages = <String>{
+    'async', 'bloc', 'characters', 'clock', 'collection', 'cupertino_icons',
+    'fake_async', 'flutter', 'flutter_lints', 'flutter_localizations',
+    'flutter_test', 'intl', 'lints', 'matcher', 'meta', 'sky_engine',
+    'stack_trace', 'test_api', 'vector_math',
+  };
 
   /// Validates organization name format: dot-separated segments, each starting
   /// with a letter (e.g. `com.example`). Rejects consecutive/trailing dots,
   /// which would produce an invalid applicationId/bundleId.
-  static bool isValidOrganizationName(String name) {
-    if (name.length < 2) return false;
-    return RegExp(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$').hasMatch(name);
+  static bool isValidOrganizationName(String name) =>
+      organizationProblem(name) == null;
+
+  /// Why [name] cannot be the organization, or null when it can.
+  static String? organizationProblem(String name) {
+    if (name.length < 2 ||
+        !RegExp(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$').hasMatch(name)) {
+      return 'It must be lowercase words separated by dots, without hyphens '
+          '(e.g. com.example).';
+    }
+    final reserved = name.split('.').where(_androidKeywords.contains);
+    if (reserved.isNotEmpty) {
+      return '"${reserved.first}" is a Java/Kotlin keyword, so Android cannot '
+          'use it in a package name.';
+    }
+    return null;
   }
+
+  /// Java keywords (AGP rejects the namespace) and the Kotlin ones `flutter
+  /// create` does not escape in MainActivity.kt (it does for in, is and when).
+  static const Set<String> _androidKeywords = <String>{
+    'abstract', 'assert', 'boolean', 'break', 'byte', 'case', 'catch', 'char',
+    'class', 'const', 'continue', 'default', 'do', 'double', 'else', 'enum',
+    'extends', 'false', 'final', 'finally', 'float', 'for', 'goto', 'if',
+    'implements', 'import', 'instanceof', 'int', 'interface', 'long', 'native',
+    'new', 'null', 'package', 'private', 'protected', 'public', 'return',
+    'short', 'static', 'strictfp', 'super', 'switch', 'synchronized', 'this',
+    'throw', 'throws', 'transient', 'true', 'try', 'void', 'volatile', 'while',
+    'as', 'fun', 'object', 'typealias', 'val', 'var',
+  };
 
   @override
   String toString() {
@@ -356,6 +407,73 @@ class CustomDesktopPlatforms {
   }
 }
 
+/// A concrete choice of platforms, in the vocabulary of
+/// `flutter create --platforms`.
+class PlatformSelection {
+  const PlatformSelection._(this.names);
+
+  /// Parses `android,ios,web`, plus the groups `mobile`, `desktop` and `all`.
+  /// Throws a [FormatException] naming the first token it does not know.
+  factory PlatformSelection.parse(Iterable<String> tokens) {
+    const groups = <String, List<String>>{
+      'mobile': <String>['android', 'ios'],
+      'desktop': <String>['windows', 'macos', 'linux'],
+      'all': available,
+    };
+    final names = <String>{};
+    for (final raw in tokens) {
+      final token = raw.trim().toLowerCase();
+      if (token.isEmpty) continue;
+      final group = groups[token];
+      if (group == null && !available.contains(token)) {
+        throw FormatException('Unknown platform "$token". Valid values: '
+            '${available.join(', ')}, mobile, desktop, all.');
+      }
+      names.addAll(group ?? <String>[token]);
+    }
+    if (names.isEmpty) throw const FormatException('No platforms given.');
+    return PlatformSelection._(names);
+  }
+
+  static const List<String> available = <String>[
+    'android', 'ios', 'web', 'windows', 'macos', 'linux',
+  ];
+
+  /// What `vgv -q` creates when nothing is said.
+  static const PlatformSelection defaults =
+      PlatformSelection._(<String>{'android', 'ios', 'web'});
+
+  final Set<String> names;
+
+  bool get _mobile => names.contains('android') || names.contains('ios');
+  bool get _desktop =>
+      names.contains('windows') || names.contains('macos') || names.contains('linux');
+
+  List<PlatformType> get types => <PlatformType>[
+        if (_mobile) PlatformType.mobile,
+        if (names.contains('web')) PlatformType.web,
+        if (_desktop) PlatformType.desktop,
+      ];
+
+  MobilePlatform get mobilePlatform => !names.contains('ios') && _mobile
+      ? MobilePlatform.android
+      : (!names.contains('android') && _mobile
+          ? MobilePlatform.ios
+          : MobilePlatform.both);
+
+  /// Null without desktop platforms.
+  CustomDesktopPlatforms? get desktopPlatforms => _desktop
+      ? CustomDesktopPlatforms(
+          windows: names.contains('windows'),
+          macos: names.contains('macos'),
+          linux: names.contains('linux'),
+        )
+      : null;
+
+  @override
+  String toString() => available.where(names.contains).join(', ');
+}
+
 /// Enum representing the native build flavors of the generated project.
 ///
 /// Each flavor maps to an Android product flavor + iOS build configuration and
@@ -497,6 +615,19 @@ enum AiAgent {
       case AiAgent.agentsMd:
         return 'Generic (AGENTS.md)';
     }
+  }
+
+  /// The token used in `--agents` and `vgv.yaml`.
+  String get token => this == AiAgent.agentsMd ? 'agents' : name;
+
+  /// Parses a user-supplied token; null when it matches no agent.
+  static AiAgent? tryParse(String value) {
+    final token = value.trim().toLowerCase();
+    if (token == 'agents.md' || token == 'generic') return AiAgent.agentsMd;
+    for (final agent in AiAgent.values) {
+      if (agent.token == token) return agent;
+    }
+    return null;
   }
 
   /// Path (relative to the project root) of the rules file for this agent.

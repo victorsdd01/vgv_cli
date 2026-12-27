@@ -163,10 +163,10 @@ void main() {
       final project = fakeProject(vgvTheme: true);
       expect(await runAdd(project, <String>['seed', '--color', '#4b60aa']), 0);
       expect(read(project, 'lib/application/theme/theme.dart'),
-          contains('seedColor: Color(0xFF4B60AA)'));
+          contains('seedColor: const Color(0xFF4B60AA)'));
       expect(await runAdd(project, <String>['seed', '--color', '112233']), 0);
       expect(read(project, 'lib/application/theme/theme.dart'),
-          contains('seedColor: Color(0xFF112233)'));
+          contains('seedColor: const Color(0xFF112233)'));
     });
 
     test('explains it needs a vgv project, and validates the color', () async {

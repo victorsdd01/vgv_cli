@@ -1,6 +1,10 @@
 import 'dart:io';
 
 import 'package:mason_logger/mason_logger.dart';
+import 'package:path/path.dart' as p;
+import '../../core/utils/flutter_toolchain.dart';
+import '../../core/utils/paths.dart';
+import '../../core/utils/vgv_config.dart';
 import '../../domain/entities/project_config.dart';
 import '../../domain/repositories/project_repository.dart';
 
@@ -12,6 +16,9 @@ class CliController {
       : _logger = logger ?? Logger();
 
   /// Returns the process exit code: 0 on success or user cancel, 1 on error.
+  ///
+  /// What the flags and [presets] already answer is not asked (it can still be
+  /// changed from the summary).
   Future<int> runInteractiveMode({
     String? organization,
     String? outputDir,
@@ -19,31 +26,37 @@ class CliController {
     List<Flavor>? flavors,
     bool? fastlane,
     bool? ci,
+    PlatformSelection? platforms,
+    VgvConfig presets = const VgvConfig(),
   }) async {
     _printWelcomeMessage();
 
     var projectName = _getProjectName();
     var org = _getOrganization(projectName, organization);
-    var platforms = _getPlatforms();
+    var platformTypes =
+        platforms != null ? _usePlatforms(platforms) : _getPlatforms();
     // If flavors were passed via --flavors, honor them and skip the prompt.
     var selectedFlavors = flavors ?? _getFlavors();
     // --fastlane answers the prompt (for mobile projects, where it applies).
-    var includeFastlane = fastlane != null && platforms.contains(PlatformType.mobile)
+    var includeFastlane = fastlane != null && platformTypes.contains(PlatformType.mobile)
         ? fastlane
-        : _getFastlaneChoice(platforms);
+        : _getFastlaneChoice(platformTypes);
     var includeCi = ci ?? _getCiChoice(withDeploy: includeFastlane);
-    var includeLefthook = _getLefthookChoice();
-    var seedColorHex = _getSeedColor();
-    var iconMasterPath = _getIconMaster();
-    var includeSplash = _getSplashChoice();
-    var desktopWindow = _getDesktopWindowChoice(platforms);
-    var aiAgents = _getAiAgents();
-    var includeLinterRules = _getLinterRulesChoice();
+    var includeLefthook = presets.lefthook ?? _getLefthookChoice();
+    var seedColorHex = presets.seedColorHex ?? _getSeedColor();
+    var iconMasterPath = _iconPreset(presets) ?? _getIconMaster();
+    var includeSplash = presets.splash ?? _getSplashChoice();
+    var desktopWindow =
+        presets.window != null && platformTypes.contains(PlatformType.desktop)
+            ? presets.window!
+            : _getDesktopWindowChoice(platformTypes);
+    var aiAgents = presets.agents ?? _getAiAgents();
+    var includeLinterRules = presets.linter ?? _getLinterRulesChoice();
 
     ProjectConfig buildConfig() => ProjectConfig(
           projectName: projectName,
           organizationName: org,
-          platforms: platforms,
+          platforms: platformTypes,
           stateManagement: StateManagementType.bloc,
           architecture: ArchitectureType.cleanArchitecture,
           includeGoRouter: true,
@@ -94,11 +107,11 @@ class CliController {
         case 1:
           org = _getOrganization(projectName, null);
         case 2:
-          platforms = _getPlatforms();
+          platformTypes = _getPlatforms();
         case 3:
           selectedFlavors = _getFlavors();
         case 4:
-          includeFastlane = _getFastlaneChoice(platforms);
+          includeFastlane = _getFastlaneChoice(platformTypes);
         case 5:
           includeLefthook = _getLefthookChoice();
         case 6:
@@ -108,7 +121,7 @@ class CliController {
         case 8:
           includeSplash = _getSplashChoice();
         case 9:
-          desktopWindow = _getDesktopWindowChoice(platforms);
+          desktopWindow = _getDesktopWindowChoice(platformTypes);
         case 10:
           aiAgents = _getAiAgents();
         case 11:
@@ -134,15 +147,18 @@ class CliController {
     List<Flavor>? flavors,
     bool fastlane = false,
     bool ci = false,
+    PlatformSelection? platforms,
+    VgvConfig presets = const VgvConfig(),
   }) async {
     _printWelcomeMessage();
 
     // Get or validate project name
     String finalProjectName;
     if (projectName != null && projectName.isNotEmpty) {
-      if (!ProjectConfig.isValidProjectName(projectName)) {
+      final problem = ProjectConfig.projectNameProblem(projectName);
+      if (problem != null) {
         _logger.err('Invalid project name: $projectName');
-        _logger.info(styleDim.wrap('  Must start with a lowercase letter; only a-z, 0-9 and _.'));
+        _logger.info(styleDim.wrap('  $problem'));
         return 1;
       }
       finalProjectName = projectName;
@@ -158,9 +174,10 @@ class CliController {
     // Get or use default organization based on project name
     String finalOrganization;
     if (organization != null && organization.isNotEmpty) {
-      if (!ProjectConfig.isValidOrganizationName(organization)) {
+      final problem = ProjectConfig.organizationProblem(organization);
+      if (problem != null) {
         _logger.err('Invalid organization: $organization');
-        _logger.info(styleDim.wrap('  Must be lowercase with dots (e.g., com.example)'));
+        _logger.info(styleDim.wrap('  $problem'));
         return 1;
       }
       finalOrganization = organization;
@@ -168,28 +185,33 @@ class CliController {
       finalOrganization = 'com.$finalProjectName';
     }
 
-    // Default platforms for quick/flag mode
-    final platforms = [PlatformType.mobile, PlatformType.web];
-    _selectedMobilePlatform = MobilePlatform.both;
-    _selectedDesktopPlatforms = null;
+    final platformTypes =
+        _usePlatforms(platforms ?? PlatformSelection.defaults);
 
     final config = ProjectConfig(
       projectName: finalProjectName,
       organizationName: finalOrganization,
-      platforms: platforms,
+      platforms: platformTypes,
       stateManagement: StateManagementType.bloc,
       architecture: ArchitectureType.cleanArchitecture,
       includeGoRouter: true,
-      includeLinterRules: false,
+      includeLinterRules: presets.linter ?? false,
       includeFreezed: true,
       mobilePlatform: _selectedMobilePlatform,
-      desktopPlatform: DesktopPlatform.all,
-      customDesktopPlatforms: null,
+      desktopPlatform: DesktopPlatform.custom,
+      customDesktopPlatforms: _selectedDesktopPlatforms,
       outputDirectory: outputDir,
       skipGitInit: noGit,
       flavors: flavors ?? const [Flavor.dev, Flavor.staging, Flavor.production],
-      includeFastlane: fastlane,
+      includeFastlane: fastlane && platformTypes.contains(PlatformType.mobile),
       includeCi: ci,
+      includeLefthook: presets.lefthook ?? false,
+      seedColorHex: presets.seedColorHex,
+      iconMasterPath: _iconPreset(presets),
+      includeSplash: presets.splash ?? false,
+      desktopWindow: (presets.window ?? false) &&
+          platformTypes.contains(PlatformType.desktop),
+      aiAgents: presets.agents ?? const <AiAgent>[],
     );
 
     _printConfigurationSummary(config);
@@ -200,6 +222,18 @@ class CliController {
     _printCancelledMessage();
     return 0;
   }
+
+  /// Records the concrete platforms of [selection] and returns their types.
+  List<PlatformType> _usePlatforms(PlatformSelection selection) {
+    _selectedMobilePlatform = selection.mobilePlatform;
+    _selectedDesktopPlatforms = selection.desktopPlatforms;
+    return selection.types;
+  }
+
+  /// The preset icon as an absolute path: the CWD changes with `--output`.
+  String? _iconPreset(VgvConfig presets) => presets.icon == null
+      ? null
+      : File(expandHome(presets.icon!)).absolute.path;
 
   /// Whether prompts can be shown (mason_logger needs both ends on a TTY).
   static bool get hasTerminal => stdin.hasTerminal && stdout.hasTerminal;
@@ -228,8 +262,9 @@ class CliController {
         continue;
       }
 
-      if (!ProjectConfig.isValidProjectName(name)) {
-        _logger.err('Project name must be lowercase with underscores only.');
+      final problem = ProjectConfig.projectNameProblem(name);
+      if (problem != null) {
+        _logger.err(problem);
         _logger.info(styleDim.wrap('  Example: my_awesome_app, flutter_app, todo_list'));
         continue;
       }
@@ -256,8 +291,9 @@ class CliController {
         return defaultOrg;
       }
 
-      if (!ProjectConfig.isValidOrganizationName(org)) {
-        _logger.err('Organization must be lowercase with dots, min 2 chars.');
+      final problem = ProjectConfig.organizationProblem(org);
+      if (problem != null) {
+        _logger.err(problem);
         _logger.info(styleDim.wrap('  Example: com.example, dev.mycompany'));
         continue;
       }
@@ -269,6 +305,18 @@ class CliController {
   // Store custom selections for use in config
   MobilePlatform _selectedMobilePlatform = MobilePlatform.both;
   CustomDesktopPlatforms? _selectedDesktopPlatforms;
+
+  /// How many terminal rows [lines] take: one wider than the terminal wraps,
+  /// and redrawing has to move up by rows, not by lines (80 columns is the
+  /// default width of macOS's Terminal).
+  static int _rows(Iterable<String> lines) {
+    final columns = stdout.hasTerminal ? stdout.terminalColumns : 0;
+    return lines.fold(0, (rows, line) {
+      final width = line.replaceAll(RegExp('\x1B\\[[0-9;]*m'), '').length;
+      return rows +
+          (columns <= 0 || width <= columns ? 1 : (width / columns).ceil());
+    });
+  }
 
   /// Single-choice selector with arrow keys, drawn with **relative** cursor
   /// movement (works in macOS Terminal.app, unlike mason_logger's chooseOne
@@ -290,9 +338,11 @@ class CliController {
 
     var index = initialIndex;
     final count = options.length;
+    // `❯ ◉  ` in front of every option.
+    final rows = _rows(<String>[message, ...options.map((o) => '     $o')]);
 
     void draw(bool first) {
-      if (!first) stdout.write('\x1B[${count + 1}A'); // up to the message line
+      if (!first) stdout.write('\x1B[${rows}A'); // up to the message line
       stdout.write('\x1B[0J'); // clear from here to end of screen
       stdout.writeln(message);
       for (var i = 0; i < count; i++) {
@@ -329,7 +379,7 @@ class CliController {
         } else if (b == 0x0a || b == 0x0d) {
           // Enter → collapse the list to a single summary line.
           stdout
-            ..write('\x1B[${count + 1}A')
+            ..write('\x1B[${rows}A')
             ..write('\x1B[0J')
             ..writeln('$message ${styleDim.wrap(lightCyan.wrap(options[index])!)!}');
           done = true;
@@ -374,9 +424,10 @@ class CliController {
 
     var cursor = 0;
     final count = options.length;
+    final rows = _rows(<String>[message, ...options.map((o) => '     $o')]);
 
     void draw(bool first) {
-      if (!first) stdout.write('\x1B[${count + 1}A');
+      if (!first) stdout.write('\x1B[${rows}A');
       stdout.write('\x1B[0J');
       stdout.writeln(message);
       for (var i = 0; i < count; i++) {
@@ -414,7 +465,7 @@ class CliController {
         } else if (b == 0x0a || b == 0x0d) {
           final chosen = (selected.toList()..sort()).map((i) => options[i]).join(', ');
           stdout
-            ..write('\x1B[${count + 1}A')
+            ..write('\x1B[${rows}A')
             ..write('\x1B[0J')
             ..writeln('$message ${styleDim.wrap(lightCyan.wrap(chosen.isEmpty ? '(none)' : chosen)!)!}');
           done = true;
@@ -620,7 +671,7 @@ class CliController {
           .prompt('${lightCyan.wrap('?')} Path to the master icon (.png):')
           .trim();
       if (input.isEmpty) return null;
-      final file = File(input);
+      final file = File(expandHome(input));
       if (file.existsSync()) return file.absolute.path;
       _logger.err('  File not found: $input');
     }
@@ -796,15 +847,21 @@ class CliController {
 
       final firstFlavor = config.flavors.first;
       final native = config.usesNativeFlavors;
+      // createProject left us in the output directory. In a pinned project the
+      // global `flutter` would re-resolve the packages against another SDK.
+      final fvm = FlutterToolchain.hasFvmMarker(config.projectName) ? 'fvm ' : '';
+      final projectPath = config.outputDirectory == null
+          ? config.projectName
+          : p.join(config.outputDirectory!, config.projectName);
       String runCmd(Flavor f) => native
-          ? 'flutter run --flavor ${f.flavorName} -t lib/main_${f.entryPoint}.dart'
-          : 'flutter run -t lib/main_${f.entryPoint}.dart';
+          ? '${fvm}flutter run --flavor ${f.flavorName} -t lib/main_${f.entryPoint}.dart'
+          : '${fvm}flutter run -t lib/main_${f.entryPoint}.dart';
       _logger
         ..info('')
         ..info(styleBold.wrap(green.wrap('  Done!')))
         ..info('')
         ..info(styleDim.wrap('  Next steps:'))
-        ..info('    cd ${config.projectName}')
+        ..info('    cd ${projectPath.contains(' ') ? '"$projectPath"' : projectPath}')
         ..info('    ${runCmd(firstFlavor)}')
         ..info('')
         ..info(styleDim.wrap('  Run flavors:'));
@@ -816,7 +873,7 @@ class CliController {
       _logger.info('');
 
       if (config.includeFastlane) {
-        await _reportFastlaneTooling(config.projectName);
+        await _reportFastlaneTooling(projectPath);
       }
 
       if (config.includeCi) {

@@ -147,8 +147,8 @@ class DesktopWindowGenerator {
           defaultTargetPlatform == TargetPlatform.linux)) {
     await windowManager.ensureInitialized();
     await windowManager.waitUntilReadyToShow(
-      WindowOptions(
-        minimumSize: const Size(400, 600),
+      const WindowOptions(
+        minimumSize: Size(400, 600),
         title: {{TITLE}},
       ),
       () async {

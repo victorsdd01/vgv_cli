@@ -120,7 +120,13 @@ class ProjectRepositoryImpl implements ProjectRepository {
     );
 
     // IMPORTANTE: Primero instalar dependencias antes de generar código
-    await _flutterCommandDataSource.cleanBuildCache(config.projectName);
+    final pubError =
+        await _flutterCommandDataSource.cleanBuildCache(config.projectName);
+    if (pubError != null) {
+      // Everything below needs the packages, so this is the one to fix first.
+      warnings.add('Dependencies could not be resolved. Run: '
+          '${_toolchain.hintPrefix}flutter pub get — $pubError');
+    }
 
     // Generar archivos de localización (requiere intl_utils instalado)
     final l10nOk =

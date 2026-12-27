@@ -21,7 +21,8 @@ abstract class FlutterCommandDataSource {
   /// Returns true if localization generation succeeded.
   Future<bool> generateLocalizationFiles(String projectName);
 
-  Future<void> cleanBuildCache(String projectName);
+  /// Resolves the dependencies from scratch. Returns why pub failed, or null.
+  Future<String?> cleanBuildCache(String projectName);
 
   /// Runs `flutter pub get` (used after adding dependencies post-generation).
   Future<void> pubGet(String projectName);
@@ -121,6 +122,9 @@ class FlutterCommandDataSourceImpl implements FlutterCommandDataSource {
     );
 
     if (result.exitCode != 0) {
+      // It did not exist before (checked above), and leaving half a project
+      // would make the next try fail with "already exists".
+      if (projectDir.existsSync()) projectDir.deleteSync(recursive: true);
       throw FlutterCommandException(
         'Failed to create Flutter project: ${result.stderr}',
       );
@@ -196,25 +200,30 @@ class FlutterCommandDataSourceImpl implements FlutterCommandDataSource {
   }
 
   @override
-  Future<void> cleanBuildCache(String projectName) async {
+  Future<String?> cleanBuildCache(String projectName) async {
     try {
-      final result = await Process.run(
+      await Process.run(
         _toolchain.executable,
         _toolchain.flutter(<String>['clean']),
         workingDirectory: projectName,
         runInShell: true,
       );
-
-      if (result.exitCode == 0) {
-        await Process.run(
-          _toolchain.executable,
-          _toolchain.flutter(<String>['pub', 'get']),
-          workingDirectory: projectName,
-          runInShell: true,
-        );
-      }
-    } catch (_) {
-      // Silent: runs during spinner animation
+      final get = await Process.run(
+        _toolchain.executable,
+        _toolchain.flutter(<String>['pub', 'get']),
+        workingDirectory: projectName,
+        runInShell: true,
+      );
+      if (get.exitCode == 0) return null;
+      final reason = '${get.stderr}'
+          .split('\n')
+          .map((line) => line.trim())
+          .where((line) => line.isNotEmpty)
+          .take(3)
+          .join(' ');
+      return reason.isEmpty ? 'exit code ${get.exitCode}' : reason;
+    } catch (e) {
+      return '$e';
     }
   }
 
@@ -336,5 +345,5 @@ class FlutterCommandException implements Exception {
   FlutterCommandException(this.message);
 
   @override
-  String toString() => 'FlutterCommandException: $message';
+  String toString() => message;
 }

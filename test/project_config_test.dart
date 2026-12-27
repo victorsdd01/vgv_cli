@@ -37,6 +37,50 @@ void main() {
     });
   });
 
+  test('names that cannot be created are explained', () {
+    // Dart keywords, and packages the project depends on: pub cannot resolve
+    // a package that depends on its own name.
+    for (final name in <String>['class', 'drift', 'path', 'flutter', 'bloc']) {
+      expect(ProjectConfig.projectNameProblem(name), contains('"$name"'));
+      expect(ProjectConfig.isValidProjectName(name), isFalse);
+    }
+    expect(ProjectConfig.projectNameProblem('drift_app'), isNull);
+  });
+
+  test('organizations Android cannot compile are explained', () {
+    for (final org in <String>['com.new.app', 'fun.acme', 'com.acme.package']) {
+      expect(ProjectConfig.organizationProblem(org), contains('keyword'));
+      expect(ProjectConfig.isValidOrganizationName(org), isFalse);
+    }
+    // flutter create escapes these ones, and `in` is India's domain.
+    expect(ProjectConfig.organizationProblem('in.co.acme'), isNull);
+    expect(ProjectConfig.organizationProblem('com.my-org'), contains('hyphens'));
+  });
+
+  group('PlatformSelection', () {
+    test('parses names and groups', () {
+      final all = PlatformSelection.parse(<String>['all']);
+      expect(all.types, PlatformType.values);
+      expect(all.mobilePlatform, MobilePlatform.both);
+
+      final some = PlatformSelection.parse(<String>[' iOS', 'macos', '']);
+      expect(some.types, <PlatformType>[PlatformType.mobile, PlatformType.desktop]);
+      expect(some.mobilePlatform, MobilePlatform.ios);
+      expect(some.desktopPlatforms!.platformList, <String>['macos']);
+      expect('$some', 'ios, macos');
+
+      final web = PlatformSelection.parse(<String>['web']);
+      expect(web.types, <PlatformType>[PlatformType.web]);
+      expect(web.desktopPlatforms, isNull);
+    });
+
+    test('rejects what it does not know', () {
+      expect(() => PlatformSelection.parse(<String>['web', 'beos']),
+          throwsA(isA<FormatException>().having((e) => e.message, 'message', contains('"beos"'))));
+      expect(() => PlatformSelection.parse(<String>['']), throwsFormatException);
+    });
+  });
+
   group('ProjectConfig.isValidOrganizationName', () {
     test('accepts valid org names', () {
       expect(ProjectConfig.isValidOrganizationName('com.example'), true);

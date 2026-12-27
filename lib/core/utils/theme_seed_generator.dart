@@ -24,7 +24,7 @@ class ThemeSeedGenerator {
     final seed = RegExp(r'seedColor:\s*(Colors\.\w+|(const\s+)?Color\(0x[0-9A-Fa-f]{8}\))');
     if (!seed.hasMatch(source)) return false;
     file.writeAsStringSync(
-        source.replaceAll(seed, 'seedColor: Color(0xFF${hex.toUpperCase()})'));
+        source.replaceAll(seed, 'seedColor: const Color(0xFF${hex.toUpperCase()})'));
     return true;
   }
 }

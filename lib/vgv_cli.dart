@@ -1,20 +1,38 @@
 // ignore_for_file: unnecessary_brace_in_string_interps
 
 import 'dart:io';
+import 'dart:isolate';
 import 'package:args/args.dart';
 import 'package:mason_logger/mason_logger.dart';
+import 'package:path/path.dart' as p;
 import 'core/di/dependency_injection.dart';
 import 'core/utils/ansi_colors.dart';
 import 'core/utils/add_runner.dart';
 import 'core/utils/deps_runner.dart';
 import 'core/utils/doctor_runner.dart';
 import 'core/utils/gen_runner.dart';
+import 'core/utils/paths.dart';
 import 'core/utils/screenshot_runner.dart';
 import 'core/utils/version_checker.dart';
 import 'core/utils/flutter_toolchain.dart';
 import 'core/utils/vgv_config.dart';
 import 'domain/entities/project_config.dart';
 import 'presentation/controllers/cli_controller.dart';
+
+/// The selectors hide the cursor while they are open, and Ctrl+C would leave
+/// the user's shell without one. This runs in its own isolate because the main one
+/// is blocked reading the keyboard, so it could not handle the signal.
+void _restoreCursorOnInterrupt(Object? _) {
+  ProcessSignal.sigint.watch().listen((_) {
+    // They also turn echo and line mode off. A shell only undoes that itself
+    // for a process killed by the signal, not for one that exits.
+    stdin
+      ..lineMode = true
+      ..echoMode = true;
+    stdout.write('\x1B[?25h\n');
+    exit(130); // 128 + SIGINT
+  });
+}
 
 // Short alias for AnsiColors to keep print statements readable
 /// Main CLI class for VGV
@@ -78,6 +96,11 @@ class VgvCli {
         'flavors',
         help: 'Comma-separated flavors to generate: dev,staging,prod (default: all)',
       )
+      ..addOption(
+        'platforms',
+        help: 'Comma-separated platforms: android,ios,web,windows,macos,linux '
+            '(or mobile, desktop, all)',
+      )
       ..addFlag(
         'no-git',
         help: 'Skip git initialization',
@@ -86,12 +109,10 @@ class VgvCli {
       ..addFlag(
         'fastlane',
         help: 'Configure Fastlane (Play Store / App Store lanes per flavor)',
-        negatable: false,
       )
       ..addFlag(
         'ci',
         help: 'Add GitHub Actions (CI, plus deploy when used with --fastlane)',
-        negatable: false,
       )
       ..addFlag(
         'dry-run',
@@ -111,30 +132,30 @@ class VgvCli {
   }
 
   Future<void> run(List<String> arguments) async {
-    // Subcommands (positional) are handled before flag parsing.
-    if (arguments.isNotEmpty && arguments.first == 'screenshots') {
-      final code = await ScreenshotRunner().run(arguments.sublist(1));
-      exit(code);
-    }
-    if (arguments.isNotEmpty && arguments.first == 'gen') {
-      final code = await GenRunner().run(arguments.sublist(1));
-      exit(code);
-    }
-    if (arguments.isNotEmpty && arguments.first == 'add') {
-      exit(await AddRunner().run(arguments.sublist(1)));
-    }
-    if (arguments.isNotEmpty && arguments.first == 'deps') {
-      exit(await DepsRunner().run(arguments.sublist(1)));
-    }
-    if (arguments.isNotEmpty && arguments.first == 'config') {
-      exit(_runConfig(arguments.sublist(1)));
-    }
-    if ((arguments.isNotEmpty && arguments.first == 'doctor') ||
-        arguments.contains('--doctor')) {
-      exit(await DoctorRunner().run());
-    }
-
     try {
+      // Subcommands (positional) are handled before flag parsing.
+      if (arguments.isNotEmpty && arguments.first == 'screenshots') {
+        final code = await ScreenshotRunner().run(arguments.sublist(1));
+        exit(code);
+      }
+      if (arguments.isNotEmpty && arguments.first == 'gen') {
+        final code = await GenRunner().run(arguments.sublist(1));
+        exit(code);
+      }
+      if (arguments.isNotEmpty && arguments.first == 'add') {
+        exit(await AddRunner().run(arguments.sublist(1)));
+      }
+      if (arguments.isNotEmpty && arguments.first == 'deps') {
+        exit(await DepsRunner().run(arguments.sublist(1)));
+      }
+      if (arguments.isNotEmpty && arguments.first == 'config') {
+        exit(_runConfig(arguments.sublist(1)));
+      }
+      if ((arguments.isNotEmpty && arguments.first == 'doctor') ||
+          arguments.contains('--doctor')) {
+        exit(await DoctorRunner().run());
+      }
+
       _argResults = _argParser.parse(arguments);
 
       if (_argResults['help']) {
@@ -152,11 +173,18 @@ class VgvCli {
         return;
       }
 
+      if (_argResults.rest.isNotEmpty) {
+        exit(_unknownCommand(_argResults.rest.first));
+      }
+
       // Check for updates when running normally
       await _checkForUpdates();
 
       // Presets (vgv.yaml / ~/.vgvrc) fill in anything not passed as a flag.
       final config = VgvConfig.load();
+      for (final warning in config.warnings) {
+        print('${AnsiColors.brightYellow}Warning:${AnsiColors.reset} $warning');
+      }
 
       // Resolve the toolchain (global SDK vs FVM) and rebuild the graph with
       // it, so every flutter/dart invocation honors the project's pinned SDK.
@@ -171,17 +199,29 @@ class VgvCli {
       // Handle quick mode or flags
       final projectName = _argResults['name'] as String?;
       final organization = (_argResults['org'] as String?) ?? config.organization;
-      final outputDir = (_argResults['output'] as String?) ?? config.output;
+      final output = (_argResults['output'] as String?) ?? config.output;
+      final outputDir = output == null ? null : expandHome(output);
       var noGit = _argResults['no-git'] as bool;
       if (!_argResults.wasParsed('no-git') && config.git == false) {
         noGit = true;
       }
       final dryRun = _argResults['dry-run'] as bool;
       final quickMode = _argResults['quick'] as bool;
-      final fastlane = _argResults['fastlane'] as bool;
-      final ci = _argResults['ci'] as bool;
+      // Null when neither the flag nor the presets say anything.
+      bool? flagOr(String name, bool? preset) =>
+          _argResults.wasParsed(name) ? _argResults[name] as bool : preset;
+      final fastlane = flagOr('fastlane', config.fastlane);
+      final ci = flagOr('ci', config.ci);
       final flavors =
           _parseFlavors(_argResults['flavors'] as String?) ?? config.flavors;
+      final platformsArg = _argResults['platforms'] as String?;
+      final platforms = platformsArg != null
+          ? PlatformSelection.parse(platformsArg.split(','))
+          : config.platforms;
+      if (config.icon != null && !File(expandHome(config.icon!)).existsSync()) {
+        _printError('The icon in your presets does not exist: ${config.icon}');
+        exit(1);
+      }
 
       if (dryRun) {
         exit(_runDryRun(
@@ -190,8 +230,10 @@ class VgvCli {
           outputDir: outputDir,
           noGit: noGit,
           flavors: flavors,
-          fastlane: fastlane,
-          ci: ci,
+          fastlane: fastlane ?? false,
+          ci: ci ?? false,
+          platforms: platforms,
+          presets: config,
         ));
       }
 
@@ -212,8 +254,10 @@ class VgvCli {
           noGit: noGit,
           quickMode: quickMode,
           flavors: flavors,
-          fastlane: fastlane,
-          ci: ci,
+          fastlane: fastlane ?? false,
+          ci: ci ?? false,
+          platforms: platforms,
+          presets: config,
         ));
       }
 
@@ -226,6 +270,8 @@ class VgvCli {
         flavors: flavors,
         fastlane: fastlane,
         ci: ci,
+        platforms: platforms,
+        presets: config,
       ));
     } on FormatException catch (e) {
       // Unknown flag / missing option value (ArgParserException).
@@ -236,6 +282,45 @@ class VgvCli {
       _printError('$e');
       exit(1);
     }
+  }
+
+  static const List<String> _commands = <String>[
+    'gen', 'add', 'screenshots', 'config', 'deps', 'doctor',
+  ];
+
+  /// `vgv <something>` that is no command. Falling through to the interactive
+  /// mode would ignore what was typed.
+  int _unknownCommand(String command) {
+    _printError('Unknown command "$command".');
+    final similar = _commands.where((c) =>
+        c.startsWith(command) || command.startsWith(c) || _isTypo(command, c));
+    final hint = similar.isNotEmpty
+        ? 'Did you mean `$_appName ${similar.first}`?'
+        : 'To create a project: $_appName -n '
+            '${ProjectConfig.isValidProjectName(command) && command != 'create' && command != 'new' ? command : 'my_app'}';
+    print('${AnsiColors.dim}   $hint${AnsiColors.reset}');
+    print('${AnsiColors.dim}   Commands: ${_commands.join(', ')}. '
+        'Run `$_appName -h` for usage.${AnsiColors.reset}');
+    return 64; // EX_USAGE
+  }
+
+  /// One letter changed, missing, extra, or two swapped.
+  static bool _isTypo(String a, String b) {
+    if ((a.length - b.length).abs() > 1) return false;
+    var start = 0;
+    while (start < a.length && start < b.length && a[start] == b[start]) {
+      start++;
+    }
+    var end = 0;
+    while (end < a.length - start &&
+        end < b.length - start &&
+        a[a.length - 1 - end] == b[b.length - 1 - end]) {
+      end++;
+    }
+    final restA = a.substring(start, a.length - end);
+    final restB = b.substring(start, b.length - end);
+    return restA.length <= 1 && restB.length <= 1 ||
+        restA.length == 2 && restA == restB.split('').reversed.join();
   }
 
   void _printError(String message) {
@@ -290,16 +375,21 @@ class VgvCli {
     String? outputDir,
     bool noGit = false,
     List<Flavor>? flavors,
-    bool fastlane = false,
-    bool ci = false,
-  }) {
+    bool? fastlane,
+    bool? ci,
+    PlatformSelection? platforms,
+    VgvConfig presets = const VgvConfig(),
+  }) async {
+    await Isolate.spawn(_restoreCursorOnInterrupt, null);
     return _cliController.runInteractiveMode(
       organization: organization,
       outputDir: outputDir,
       noGit: noGit,
       flavors: flavors,
-      fastlane: fastlane ? true : null,
-      ci: ci ? true : null,
+      fastlane: fastlane,
+      ci: ci,
+      platforms: platforms,
+      presets: presets,
     );
   }
 
@@ -313,17 +403,28 @@ class VgvCli {
     List<Flavor>? flavors,
     bool fastlane = false,
     bool ci = false,
+    PlatformSelection? platforms,
+    VgvConfig presets = const VgvConfig(),
   }) {
-    if (projectName != null && !ProjectConfig.isValidProjectName(projectName)) {
-      _printError('Invalid project name: $projectName');
+    final nameProblem =
+        projectName == null ? null : ProjectConfig.projectNameProblem(projectName);
+    if (nameProblem != null) {
+      _printError('Invalid project name: $projectName. $nameProblem');
       return 1;
     }
-    if (organization != null &&
-        !ProjectConfig.isValidOrganizationName(organization)) {
-      _printError('Invalid organization: $organization');
+    final orgProblem =
+        organization == null ? null : ProjectConfig.organizationProblem(organization);
+    if (orgProblem != null) {
+      _printError('Invalid organization: $organization. $orgProblem');
+      return 1;
+    }
+    if (projectName != null &&
+        Directory(p.join(outputDir ?? '.', projectName)).existsSync()) {
+      _printError('${p.join(outputDir ?? '.', projectName)} already exists.');
       return 1;
     }
 
+    final selection = platforms ?? PlatformSelection.defaults;
     final org = organization ??
         (projectName != null ? 'com.$projectName' : '<interactive>');
     final selected =
@@ -335,27 +436,32 @@ class VgvCli {
     print('${AnsiColors.brightGreen}${AnsiColors.bold}Configuration:${AnsiColors.reset}');
     print('${AnsiColors.dim}   Project Name:  ${AnsiColors.reset}${AnsiColors.brightYellow}${projectName ?? "<interactive>"}${AnsiColors.reset}');
     print('${AnsiColors.dim}   Organization:  ${AnsiColors.reset}${AnsiColors.brightYellow}$org${AnsiColors.reset}');
+    print('${AnsiColors.dim}   Platforms:     ${AnsiColors.reset}${AnsiColors.brightYellow}${projectName == null && platforms == null ? '<interactive>' : selection}${AnsiColors.reset}');
     print('${AnsiColors.dim}   Output:        ${AnsiColors.reset}${AnsiColors.brightYellow}${outputDir ?? Directory.current.path}${AnsiColors.reset}');
     print('${AnsiColors.dim}   Git:           ${AnsiColors.reset}${AnsiColors.brightYellow}${noGit ? 'skipped (--no-git)' : 'git init'}${AnsiColors.reset}');
     print('');
     print('${AnsiColors.brightGreen}${AnsiColors.bold}Flavors:${AnsiColors.reset}');
     if (projectName != null) {
-      // Same defaults as `vgv -q`: Android + iOS (+ web).
       final preview = ProjectConfig(
         projectName: projectName,
         organizationName: org,
-        platforms: const [PlatformType.mobile, PlatformType.web],
+        platforms: selection.types,
+        mobilePlatform: selection.mobilePlatform,
         stateManagement: StateManagementType.bloc,
         architecture: ArchitectureType.cleanArchitecture,
       );
       final baseId = preview.baseBundleId;
       final appleId = preview.appleBaseBundleId;
       for (final f in selected) {
-        final ios = appleId != baseId
-            ? '  ${AnsiColors.dim}iOS:${AnsiColors.reset} ${f.bundleId(appleId)}'
-            : '';
+        final ids = <String>[
+          if (selection.names.contains('android') || appleId == baseId) f.bundleId(baseId),
+          if (preview.includesIos && appleId != baseId)
+            '${AnsiColors.dim}iOS:${AnsiColors.reset} ${f.bundleId(appleId)}',
+        ];
+        // Without a mobile target a flavor is only an entry point.
+        final id = preview.usesNativeFlavors ? '${ids.join('  ')}  ' : '';
         print('${AnsiColors.dim}   - ${f.displayName.padRight(12)}${AnsiColors.reset}'
-            '${f.bundleId(baseId)}$ios  ${AnsiColors.dim}lib/main_${f.entryPoint}.dart${AnsiColors.reset}');
+            '$id${AnsiColors.dim}lib/main_${f.entryPoint}.dart${AnsiColors.reset}');
       }
     } else {
       print('${AnsiColors.dim}   - ${selected.map((f) => f.displayName).join(', ')}${AnsiColors.reset}');
@@ -366,13 +472,26 @@ class VgvCli {
     print('${AnsiColors.dim}   - BLoC state management with Freezed${AnsiColors.reset}');
     print('${AnsiColors.dim}   - GoRouter navigation${AnsiColors.reset}');
     print('${AnsiColors.dim}   - Internationalization (en, es)${AnsiColors.reset}');
-    print('${AnsiColors.dim}   - Native flavors + entry points (${selected.map((f) => f.flavorName).join(', ')})${AnsiColors.reset}');
+    print('${AnsiColors.dim}   - ${selection.types.contains(PlatformType.mobile) ? 'Native flavors + entry' : 'Entry'} points (${selected.map((f) => f.flavorName).join(', ')})${AnsiColors.reset}');
     print('${AnsiColors.dim}   - VS Code launch configurations${AnsiColors.reset}');
     if (fastlane) {
       print('${AnsiColors.dim}   - Fastlane (Gemfile, android/ios lanes per flavor, fastlane-config.md)${AnsiColors.reset}');
     }
     if (ci) {
       print('${AnsiColors.dim}   - GitHub Actions (ci.yml${fastlane ? ' + deploy.yml' : ''}, ci-config.md)${AnsiColors.reset}');
+    }
+    for (final extra in <String>[
+      if (presets.lefthook ?? false) 'lefthook git hooks',
+      if (presets.linter ?? false) 'Custom linter rules',
+      if (presets.agents != null)
+        'AI agent rules (${presets.agents!.map((a) => a.rulesFilePath).join(', ')})',
+      if (presets.seedColorHex != null) 'Brand color #${presets.seedColorHex}',
+      if (presets.icon != null) 'App icons from ${presets.icon}',
+      if (presets.splash ?? false) 'Native splash screen',
+      if ((presets.window ?? false) && selection.types.contains(PlatformType.desktop))
+        'Desktop window min size + title',
+    ]) {
+      print('${AnsiColors.dim}   - $extra${AnsiColors.reset}');
     }
     print('${AnsiColors.dim}   - Auth feature (login, register)${AnsiColors.reset}');
     print('${AnsiColors.dim}   - Home feature${AnsiColors.reset}');
@@ -390,6 +509,8 @@ class VgvCli {
     List<Flavor>? flavors,
     bool fastlane = false,
     bool ci = false,
+    PlatformSelection? platforms,
+    VgvConfig presets = const VgvConfig(),
   }) {
     return _cliController.runWithFlags(
       projectName: projectName,
@@ -400,6 +521,8 @@ class VgvCli {
       flavors: flavors,
       fastlane: fastlane,
       ci: ci,
+      platforms: platforms,
+      presets: presets,
     );
   }
 
@@ -532,10 +655,32 @@ class VgvCli {
         final c = VgvConfig.load();
         print('');
         print('${AnsiColors.brightGreen}${AnsiColors.bold}Effective presets${AnsiColors.reset} ${AnsiColors.dim}(vgv.yaml over ~/.vgvrc):${AnsiColors.reset}');
-        print('  org:     ${c.organization ?? '${AnsiColors.dim}(unset)${AnsiColors.reset}'}');
-        print('  output:  ${c.output ?? '${AnsiColors.dim}(unset)${AnsiColors.reset}'}');
-        print('  flavors: ${c.flavors?.map((f) => f.flavorName).join(', ') ?? '${AnsiColors.dim}(default: all)${AnsiColors.reset}'}');
-        print('  git:     ${c.git ?? '${AnsiColors.dim}(default: true)${AnsiColors.reset}'}');
+        void row(String key, Object? value, [String unset = '(unset)']) =>
+            print('  ${'$key:'.padRight(11)}'
+                '${value ?? '${AnsiColors.dim}$unset${AnsiColors.reset}'}');
+        row('org', c.organization);
+        row('output', c.output);
+        row('platforms', c.platforms, '(default: ${PlatformSelection.defaults})');
+        row('flavors', c.flavors?.map((f) => f.flavorName).join(', '), '(default: all)');
+        row('git', c.git, '(default: true)');
+        row('fvm', c.fvm, '(auto-detect)');
+        for (final (key, value) in <(String, Object?)>[
+          ('fastlane', c.fastlane),
+          ('ci', c.ci),
+          ('lefthook', c.lefthook),
+          ('linter', c.linter),
+          ('splash', c.splash),
+          ('window', c.window),
+          ('agents', c.agents?.map((a) => a.token).join(', ')),
+          ('seed', c.seedColorHex),
+          ('icon', c.icon),
+          ('bricks', c.bricksUrl == null ? null : '${c.bricksUrl} (${c.bricksRef ?? 'main'})'),
+        ]) {
+          if (value != null) row(key, value);
+        }
+        for (final warning in c.warnings) {
+          print('${AnsiColors.brightYellow}Warning:${AnsiColors.reset} $warning');
+        }
         print('');
         return 0;
       case '--help':
@@ -589,6 +734,7 @@ class VgvCli {
     print('  ${AnsiColors.brightCyan}    --org <org>${AnsiColors.reset}        ${AnsiColors.dim}Organization (com.example)${AnsiColors.reset}');
     print('  ${AnsiColors.brightCyan}-o, --output <dir>${AnsiColors.reset}     ${AnsiColors.dim}Output directory${AnsiColors.reset}');
     print('  ${AnsiColors.brightCyan}    --flavors <list>${AnsiColors.reset}   ${AnsiColors.dim}Flavors: dev,staging,prod (default all)${AnsiColors.reset}');
+    print('  ${AnsiColors.brightCyan}    --platforms <list>${AnsiColors.reset} ${AnsiColors.dim}android,ios,web,windows,macos,linux (default android,ios,web)${AnsiColors.reset}');
     print('  ${AnsiColors.brightCyan}    --no-git${AnsiColors.reset}           ${AnsiColors.dim}Skip git initialization${AnsiColors.reset}');
     print('  ${AnsiColors.brightCyan}    --[no-]fvm${AnsiColors.reset}         ${AnsiColors.dim}Use the SDK pinned by FVM (auto-detected)${AnsiColors.reset}');
     print('  ${AnsiColors.brightCyan}    --fastlane${AnsiColors.reset}         ${AnsiColors.dim}Configure Fastlane (deploy lanes per flavor)${AnsiColors.reset}');
@@ -601,6 +747,7 @@ class VgvCli {
     print('  ${AnsiColors.dim}$_appName -n my_app --org com.mycompany${AnsiColors.reset}');
     print('  ${AnsiColors.dim}$_appName -n my_app -o ~/projects --no-git${AnsiColors.reset}');
     print('  ${AnsiColors.dim}$_appName -q -n my_app --flavors dev,prod${AnsiColors.reset}');
+    print('  ${AnsiColors.dim}$_appName -q -n my_app --platforms ios,macos${AnsiColors.reset}');
     print('  ${AnsiColors.dim}$_appName --dry-run -n test_app${AnsiColors.reset}');
     print('');
     print('${AnsiColors.brightGreen}${AnsiColors.bold}Features:${AnsiColors.reset}');

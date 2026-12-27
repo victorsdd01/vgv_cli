@@ -1,5 +1,7 @@
 import 'package:mason_logger/mason_logger.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:vgv_cli/core/utils/vgv_config.dart';
 import 'package:vgv_cli/domain/entities/project_config.dart';
 import 'package:vgv_cli/domain/repositories/project_repository.dart';
 import 'package:vgv_cli/presentation/controllers/cli_controller.dart';
@@ -98,6 +100,37 @@ void main() {
       await controller(without)
           .runWithFlags(projectName: 'ok_app', quickMode: true);
       expect(without.created?.includeCi, isFalse);
+    });
+
+    test('platforms and presets reach the config', () async {
+      final repo = _FakeRepository();
+      await controller(repo).runWithFlags(
+        projectName: 'ok_app',
+        quickMode: true,
+        fastlane: true,
+        platforms: PlatformSelection.parse(<String>['web', 'macos']),
+        presets: VgvConfig.fromYamlString(
+            'lefthook: true\nlinter: true\nwindow: true\nsplash: true\n'
+            'agents: [cursor]\nseed: 4B60AA\nicon: icon.png\n'),
+      );
+      final config = repo.created!;
+      expect(config.flutterPlatforms, <String>{'web', 'macos'});
+      expect(config.includeFastlane, isFalse); // nothing to deploy to a store
+      expect(config.includeLefthook, isTrue);
+      expect(config.includeLinterRules, isTrue);
+      expect(config.desktopWindow, isTrue);
+      expect(config.includeSplash, isTrue);
+      expect(config.aiAgents, <AiAgent>[AiAgent.cursor]);
+      expect(config.seedColorHex, '4B60AA');
+      // Resolved now: creating the project changes the working directory.
+      expect(p.isAbsolute(config.iconMasterPath!), isTrue);
+    });
+
+    test('without them, the defaults are Android, iOS and web', () async {
+      final repo = _FakeRepository();
+      await controller(repo).runWithFlags(projectName: 'ok_app', quickMode: true);
+      expect(repo.created!.flutterPlatforms, <String>{'android', 'ios', 'web'});
+      expect(repo.created!.desktopWindow, isFalse);
     });
 
     test('Flutter missing → 1', () async {

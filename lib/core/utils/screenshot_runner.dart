@@ -23,8 +23,12 @@ class ScreenshotRunner {
       return args.isEmpty ? 1 : 0;
     }
     if (args.first == '--init') {
-      _init(args.length > 1 ? args[1] : 'store_screenshots');
-      return 0;
+      final rest = args.sublist(1);
+      final dir = rest.where((a) => !a.startsWith('-'));
+      return _init(
+        dir.isEmpty ? 'store_screenshots' : dir.first,
+        force: rest.contains('--force') || rest.contains('-f'),
+      );
     }
     if (args.first == 'capture') {
       return _capture(args.sublist(1));
@@ -194,10 +198,17 @@ void main() {
     }
   }
 
-  void _init(String dir) {
+  int _init(String dir, {required bool force}) {
+    final manifest = File(p.join(dir, 'manifest.json'));
+    // It holds the texts the user wrote.
+    if (manifest.existsSync() && !force) {
+      _logger
+        ..err('${manifest.path} already exists.')
+        ..info(styleDim.wrap('  Re-run with --force to replace it.'));
+      return 1;
+    }
     Directory(p.join(dir, 'raw')).createSync(recursive: true);
     Directory(p.join(dir, 'out')).createSync(recursive: true);
-    final manifest = File(p.join(dir, 'manifest.json'));
     manifest.writeAsStringSync('''[
   {
     "device": "iphone",
@@ -281,6 +292,7 @@ Requires Python 3 + Pillow (`python3 -m pip install --user pillow`).
       ..info('')
       ..info('  Then: ${lightCyan.wrap('vgv screenshots $dir/manifest.json')}')
       ..info('');
+    return 0;
   }
 
   void _usage() {

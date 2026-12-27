@@ -896,17 +896,8 @@ void main() => app.main();
     if (raw == null || raw.trim().isEmpty) return const <AiAgent>[AiAgent.claude];
     final out = <AiAgent>[];
     for (final token in raw.split(',')) {
-      final t = token.trim().toLowerCase();
-      if (t.isEmpty) continue;
-      final agent = switch (t) {
-        'claude' => AiAgent.claude,
-        'cursor' => AiAgent.cursor,
-        'copilot' => AiAgent.copilot,
-        'gemini' => AiAgent.gemini,
-        'windsurf' => AiAgent.windsurf,
-        'agents' || 'agents.md' || 'generic' => AiAgent.agentsMd,
-        _ => null,
-      };
+      if (token.trim().isEmpty) continue;
+      final agent = AiAgent.tryParse(token);
       if (agent == null) {
         _logger
           ..err('Unknown agent "$token".')
