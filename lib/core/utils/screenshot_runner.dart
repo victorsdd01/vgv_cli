@@ -48,6 +48,22 @@ class ScreenshotRunner {
       return 1;
     }
 
+    final List<String> missing;
+    try {
+      missing = missingImages(File(manifest));
+    } on FormatException catch (e) {
+      _logger.err('$manifest is not a valid manifest: ${e.message}');
+      return 1;
+    }
+    if (missing.isNotEmpty) {
+      _logger.err('These images are in the manifest but not on disk:');
+      for (final path in missing) {
+        _logger.err('  $path');
+      }
+      _logger.info(styleDim.wrap('  Paths are relative to the folder of the manifest.'));
+      return 1;
+    }
+
     // Tooling: python3 + Pillow (we don't auto-install — instruct instead).
     if (!await _has('python3')) {
       _logger
@@ -86,6 +102,22 @@ class ScreenshotRunner {
         ..err(result.stderr.toString());
     }
     return result.exitCode;
+  }
+
+  /// The `src`/`src2` images of [manifest] that do not exist, as written in it.
+  /// Throws a [FormatException] when it is not a JSON list of items.
+  static List<String> missingImages(File manifest) {
+    final items = jsonDecode(manifest.readAsStringSync());
+    if (items is! List || !items.every((i) => i is Map)) {
+      throw const FormatException('expected a list of { ... } items');
+    }
+    return <String>{
+      for (final item in items.cast<Map<dynamic, dynamic>>())
+        for (final key in const <String>['src', 'src2'])
+          if (item[key] is String &&
+              !File(p.join(manifest.parent.path, item[key] as String)).existsSync())
+            item[key] as String,
+    }.toList();
   }
 
   /// `vgv screenshots capture` — scaffold/run a golden harness that renders

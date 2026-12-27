@@ -135,15 +135,15 @@ def _mount(shot_path, disp_w, disp_h, corner):
     return out
 
 
-def _phone(shot_path, screen_w, notch):
-    """Clean modern phone: thin uniform bezel, big corner radius, subtle edge
-    highlight for depth, Dynamic Island or hole-punch."""
-    aspect = 1179 / 2556 if notch == "island" else 1080 / 2340
+def _phone(shot_path, screen_w, notch, aspect):
+    """Clean modern phone or tablet: thin uniform bezel, big corner radius,
+    subtle edge highlight for depth, Dynamic Island or hole-punch."""
     bezel = max(8, round(screen_w * 0.030))
     disp_w = screen_w - bezel * 2
     disp_h = round(disp_w / aspect)
     screen_h = disp_h + bezel * 2
-    radius = round(screen_w * 0.16)
+    # Tablets have much squarer corners relative to their width.
+    radius = round(screen_w * (0.16 if aspect < 0.6 else 0.06))
     frame = Image.new("RGBA", (screen_w, screen_h), (0, 0, 0, 0))
     d = ImageDraw.Draw(frame)
     # subtle outer edge (metal rim) then the black body
@@ -213,7 +213,7 @@ def build_device(device, shot_path, canvas_w):
         return _laptop(shot_path, round(canvas_w * 0.66))
     if n == "window":
         return _window(shot_path, round(canvas_w * 0.72))
-    return _phone(shot_path, round(canvas_w * 0.62), n)
+    return _phone(shot_path, round(canvas_w * 0.62), n, spec["aspect"])
 
 
 def _draw_headline(canvas, text, top_y, accent, max_w, size):
@@ -280,10 +280,16 @@ def make_poster(device, src, out, headline, subtitle="", accent=ACCENT, bg=None,
     dx = (cw - dev.width) // 2
     dy = ch - dev.height + round(ch * 0.02)
     canvas = _background(cw, ch, accent, bg, glow_y=dy + dev.height // 3, bg_image=bg_image)
+    # Text is sized by the short side: by the width, a landscape canvas (Mac)
+    # would get a headline that runs behind the device.
+    side = min(cw, ch)
     end_y = _draw_headline(canvas, headline, round(ch * 0.055), accent,
-                           max_w=int(cw * 0.86), size=int(cw * 0.075))
+                           max_w=int(cw * 0.86), size=int(side * 0.075))
     if subtitle:
-        _draw_subtitle(canvas, subtitle, end_y + round(ch * 0.012), int(cw * 0.038), int(cw * 0.8))
+        end_y = _draw_subtitle(canvas, subtitle, end_y + round(ch * 0.012),
+                               int(side * 0.038), int(cw * 0.8))
+    # A long text pushes the device down instead of hiding behind it.
+    dy = max(dy, end_y + round(ch * 0.02))
     canvas = _shadow(canvas, dx, dy, dev.width, dev.height, 60, int(cw * 0.03))
     canvas.alpha_composite(dev, (dx, dy))
     canvas.convert("RGB").save(out)

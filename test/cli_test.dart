@@ -1,11 +1,19 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
 import 'package:mason_logger/mason_logger.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:vgv_cli/core/templates/screenshot_editor_html.dart';
+import 'package:vgv_cli/core/templates/screenshot_script.dart';
 import 'package:vgv_cli/core/utils/paths.dart';
 import 'package:vgv_cli/core/utils/screenshot_runner.dart';
+
+Future<String> packageRoot() async {
+  final lib = await Isolate.resolvePackageUri(Uri.parse('package:vgv_cli/vgv_cli.dart'));
+  return p.dirname(p.dirname(lib!.toFilePath()));
+}
 
 void main() {
   late Directory tmp;
@@ -14,8 +22,7 @@ void main() {
 
   group('vgv <unknown>', () {
     Future<ProcessResult> vgv(List<String> args) async {
-      final lib = await Isolate.resolvePackageUri(Uri.parse('package:vgv_cli/vgv_cli.dart'));
-      final root = p.dirname(p.dirname(lib!.toFilePath()));
+      final root = await packageRoot();
       return Process.run(
         Platform.resolvedExecutable,
         <String>['--packages=${p.join(root, '.dart_tool', 'package_config.json')}',
@@ -47,5 +54,27 @@ void main() {
     expect(manifest.readAsStringSync(), '[]');
     expect(await runner.run(<String>['--init', dir, '--force']), 0);
     expect(manifest.readAsStringSync(), contains('headline'));
+  });
+
+  test('screenshots lists the images a manifest is missing', () {
+    final manifest = File(p.join(tmp.path, 'manifest.json'))
+      ..writeAsStringSync('[{"src": "raw/a.png"}, {"src": "raw/b.png", "src2": "raw/a.png"}]');
+    File(p.join(tmp.path, 'raw', 'b.png')).createSync(recursive: true);
+    expect(ScreenshotRunner.missingImages(manifest), <String>['raw/a.png']);
+    manifest.writeAsStringSync('{"src": "x"}');
+    expect(() => ScreenshotRunner.missingImages(manifest), throwsFormatException);
+  });
+
+  test('the embedded screenshot assets match their sources in tool/', () async {
+    final tool = p.join(await packageRoot(), 'tool');
+    String source(String name) => File(p.join(tool, name)).readAsStringSync();
+    final script = utf8.decode(base64.decode(frameScreenshotsPyBase64));
+    expect(script, source('frame_screenshots.py'),
+        reason: 'run: dart run tool/generate_screenshot_script.dart');
+    expect(utf8.decode(base64.decode(screenshotEditorHtmlBase64)),
+        source('screenshot_editor.html'),
+        reason: 'run: dart run tool/generate_editor_html.dart');
+    // Every device is drawn with its own proportions (an iPad was a phone).
+    expect(script, contains('spec["aspect"]'));
   });
 }
