@@ -7,9 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.10.64] - 2026-10-23
+## [1.10.64] - 2026-12-27
 
 ### Added
+- **CI/CD with GitHub Actions**: `vgv add ci` on an existing project, or
+  `--ci` / the new prompt when creating one.
+  - `ci.yml`: regenerates the git-ignored code, then analyze, tests and builds
+    (Android, web, iOS) on every PR and push, with the Flutter version of
+    `.fvmrc` or the one you use locally.
+  - `deploy.yml` (when the project has Fastlane and flavors): pushing a tag
+    `v1.2.3` deploys production; Actions → Deploy runs any flavor and store.
+    It names the missing secrets before building.
+  - `ci-config.md` lists every secret with the `gh` command to create it.
+  - Files you edited are kept; re-running after `vgv add fastlane` only adds
+    the deploy workflow.
 - **`vgv add` covers every configuration** on an existing project, not just
   flavors: `fastlane` (lanes per detected flavor, with the project's real
   Android and iOS ids), `lefthook`, `fvm [--version]`, `icons --from <png>`
@@ -264,6 +275,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   counter smoke test was left in `test/`, but the app it tests is replaced
   (it also blocked lefthook's `pre-push`). It is removed, and projects now
   ship a real test for `AuthRepositoryImpl`.
+- **Release builds could not be uploaded to Google Play.** They were signed
+  with the debug key: the Fastlane guide mentioned `android/key.properties`,
+  but nothing read it. `build.gradle(.kts)` now signs releases with it, and
+  falls back to the debug key when it does not exist.
+- The iOS Fastlane lane only deployed production. `fastlane beta flavor:dev`
+  deploys any flavor, uploads with an App Store Connect API key when `ASC_*`
+  is set, and can sign on a clean CI machine.
 - **Projects with Web did not compile for the web.** The generated database
   used drift's `NativeDatabase` (`dart:ffi`) unconditionally. The connection
   now goes through a conditional import: SQLite over FFI on mobile/desktop,

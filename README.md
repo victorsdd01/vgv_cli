@@ -61,6 +61,8 @@ vgv -q -n my_app
 | `--org <org>` | | Organization identifier (e.g., com.example) |
 | `--output <dir>` | `-o` | Output directory |
 | `--flavors <list>` | | Native flavors to set up (e.g. `dev,staging,prod`) |
+| `--fastlane` | | Configure Fastlane (deploy lanes per flavor) |
+| `--ci` | | Add GitHub Actions (CI, plus deploy with `--fastlane`) |
 | `--fvm` / `--no-fvm` | | Run through FVM (auto-detected on FVM-pinned projects) |
 | `--no-git` | | Skip git initialization |
 | `--dry-run` | | Preview without creating files |
@@ -93,9 +95,33 @@ Generators auto-wire DI + routes and run `build_runner` for you
 
 | Command | Description |
 |---------|-------------|
-| `vgv add flavors` | Add native dev/staging/prod flavors to a project you already have |
+| `vgv add flavors` | Native dev/staging/prod flavors |
+| `vgv add ci` | GitHub Actions: analyze, test and build on every PR, plus deploy per flavor when the project has Fastlane |
+| `vgv add fastlane` | Play Store / TestFlight lanes per flavor, and release signing |
+| `vgv add lefthook` | Git hooks: format + analyze on commit, tests on push |
+| `vgv add fvm [--version 3.47.5]` | Pin the Flutter SDK and point the editor at it |
+| `vgv add icons --from icon.png` | Launcher icons for every platform of the project |
+| `vgv add splash [--color 4B60AA] [--image splash.png]` | Native splash screen |
+| `vgv add seed --color 4B60AA` | Brand color of a vgv theme |
+| `vgv add agents [--agents claude,cursor]` | Rules files for AI coding agents |
+| `vgv add window` | Desktop window minimum size + title |
 
-Run it inside the project. It reads your current application id, refuses to
+Run them inside the project. Each one adds only that piece and never overwrites
+a file you already have unless you pass `--force`.
+
+#### CI/CD
+
+```bash
+vgv add flavors && vgv add fastlane && vgv add ci
+```
+
+CI needs no secrets and runs on the first push. To deploy, create the store
+secrets listed in the generated `ci-config.md`; then push a tag (`v1.2.3`) to
+release production, or run the *Deploy* workflow by hand for any flavor.
+
+#### Flavors
+
+`vgv add flavors` reads your current application id, refuses to
 touch a project that already declares product flavors, and writes the Android
 product flavors, iOS build configs and schemes, per-flavor launcher icons and
 a `lib/main_<flavor>.dart` per flavor that calls your existing `main()`.
@@ -204,7 +230,8 @@ Would create:
 | **Responsive UI** | Forms and content constrained/centered on desktop & web |
 | **Brand Seed Color** | Material 3 light + dark schemes from `ColorScheme.fromSeed` |
 | **Launcher Icon & Splash** | Optional icon set + native splash wired from a 1024px master |
-| **Fastlane** | Optional CI/CD lanes for Play Store (per flavor) and TestFlight |
+| **Fastlane** | Optional deploy lanes per flavor for Play Store and TestFlight, with release signing |
+| **GitHub Actions** | Optional CI (analyze, test, build) and per-flavor store deploys |
 | **lefthook Git Hooks** | Optional pre-commit (format + analyze) and pre-push (test) |
 | **AI Agent Rules** | Optional rules file per agent (Claude, Cursor, Copilot, Gemini, Windsurf, Codex) |
 | **FVM-ready** | With `--fvm`, the project is pinned to an FVM-managed SDK (`.fvmrc` + editor config) |

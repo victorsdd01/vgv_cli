@@ -68,6 +68,24 @@ class FlutterToolchain {
   /// Human-readable prefix for hints printed to the user (`fvm flutter run …`).
   String get hintPrefix => useFvm ? 'fvm ' : '';
 
+  /// The version of the Flutter SDK this toolchain runs (`3.47.5`), or null
+  /// when it cannot be read.
+  Future<String?> flutterVersion({String? workingDirectory}) async {
+    try {
+      final result = await Process.run(
+        executable,
+        flutter(<String>['--version', '--machine']),
+        workingDirectory: workingDirectory,
+        runInShell: true,
+      );
+      return RegExp(r'"frameworkVersion"\s*:\s*"([^"]+)"')
+          .firstMatch(result.stdout.toString())
+          ?.group(1);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// The Flutter version FVM has pinned for [dir], when discoverable.
   static String? pinnedVersion(String dir) {
     try {

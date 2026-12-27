@@ -89,6 +89,11 @@ class VgvCli {
         negatable: false,
       )
       ..addFlag(
+        'ci',
+        help: 'Add GitHub Actions (CI, plus deploy when used with --fastlane)',
+        negatable: false,
+      )
+      ..addFlag(
         'dry-run',
         help: 'Show what would be created without creating files',
         negatable: false,
@@ -174,6 +179,7 @@ class VgvCli {
       final dryRun = _argResults['dry-run'] as bool;
       final quickMode = _argResults['quick'] as bool;
       final fastlane = _argResults['fastlane'] as bool;
+      final ci = _argResults['ci'] as bool;
       final flavors =
           _parseFlavors(_argResults['flavors'] as String?) ?? config.flavors;
 
@@ -185,6 +191,7 @@ class VgvCli {
           noGit: noGit,
           flavors: flavors,
           fastlane: fastlane,
+          ci: ci,
         ));
       }
 
@@ -206,6 +213,7 @@ class VgvCli {
           quickMode: quickMode,
           flavors: flavors,
           fastlane: fastlane,
+          ci: ci,
         ));
       }
 
@@ -217,6 +225,7 @@ class VgvCli {
         noGit: noGit,
         flavors: flavors,
         fastlane: fastlane,
+        ci: ci,
       ));
     } on FormatException catch (e) {
       // Unknown flag / missing option value (ArgParserException).
@@ -282,6 +291,7 @@ class VgvCli {
     bool noGit = false,
     List<Flavor>? flavors,
     bool fastlane = false,
+    bool ci = false,
   }) {
     return _cliController.runInteractiveMode(
       organization: organization,
@@ -289,6 +299,7 @@ class VgvCli {
       noGit: noGit,
       flavors: flavors,
       fastlane: fastlane ? true : null,
+      ci: ci ? true : null,
     );
   }
 
@@ -301,6 +312,7 @@ class VgvCli {
     bool noGit = false,
     List<Flavor>? flavors,
     bool fastlane = false,
+    bool ci = false,
   }) {
     if (projectName != null && !ProjectConfig.isValidProjectName(projectName)) {
       _printError('Invalid project name: $projectName');
@@ -359,6 +371,9 @@ class VgvCli {
     if (fastlane) {
       print('${AnsiColors.dim}   - Fastlane (Gemfile, android/ios lanes per flavor, fastlane-config.md)${AnsiColors.reset}');
     }
+    if (ci) {
+      print('${AnsiColors.dim}   - GitHub Actions (ci.yml${fastlane ? ' + deploy.yml' : ''}, ci-config.md)${AnsiColors.reset}');
+    }
     print('${AnsiColors.dim}   - Auth feature (login, register)${AnsiColors.reset}');
     print('${AnsiColors.dim}   - Home feature${AnsiColors.reset}');
     print('${AnsiColors.dim}   - Settings feature (theme, language)${AnsiColors.reset}');
@@ -374,6 +389,7 @@ class VgvCli {
     bool quickMode = false,
     List<Flavor>? flavors,
     bool fastlane = false,
+    bool ci = false,
   }) {
     return _cliController.runWithFlags(
       projectName: projectName,
@@ -383,6 +399,7 @@ class VgvCli {
       quickMode: quickMode,
       flavors: flavors,
       fastlane: fastlane,
+      ci: ci,
     );
   }
 
@@ -553,7 +570,7 @@ class VgvCli {
     print('  ${AnsiColors.brightYellow}$_appName${AnsiColors.reset} ${AnsiColors.brightCyan}gen model <N> --from x.json${AnsiColors.reset}   ${AnsiColors.dim}Freezed model + entity from sample JSON${AnsiColors.reset}');
     print('  ${AnsiColors.brightYellow}$_appName${AnsiColors.reset} ${AnsiColors.brightCyan}gen api <N> --from spec.yaml${AnsiColors.reset}  ${AnsiColors.dim}Typed client + models from an OpenAPI spec${AnsiColors.reset}');
     print('  ${AnsiColors.brightYellow}$_appName${AnsiColors.reset} ${AnsiColors.brightCyan}gen brick [name]${AnsiColors.reset}              ${AnsiColors.dim}Render one of your own Mason bricks${AnsiColors.reset}');
-    print('  ${AnsiColors.brightYellow}$_appName${AnsiColors.reset} ${AnsiColors.brightCyan}add <flavors|fastlane|…>${AnsiColors.reset}      ${AnsiColors.dim}Add flavors, Fastlane, FVM, icons… to an existing project${AnsiColors.reset}');
+    print('  ${AnsiColors.brightYellow}$_appName${AnsiColors.reset} ${AnsiColors.brightCyan}add <ci|flavors|fastlane|…>${AnsiColors.reset}   ${AnsiColors.dim}Add CI/CD, flavors, Fastlane, FVM, icons… to an existing project${AnsiColors.reset}');
     print('  ${AnsiColors.brightYellow}$_appName${AnsiColors.reset} ${AnsiColors.brightCyan}screenshots web${AnsiColors.reset}               ${AnsiColors.dim}Visual store-screenshot editor in the browser${AnsiColors.reset}');
     print('  ${AnsiColors.brightYellow}$_appName${AnsiColors.reset} ${AnsiColors.brightCyan}screenshots --init${AnsiColors.reset}            ${AnsiColors.dim}Scaffold a store-screenshots manifest${AnsiColors.reset}');
     print('  ${AnsiColors.brightYellow}$_appName${AnsiColors.reset} ${AnsiColors.brightCyan}screenshots <manifest>${AnsiColors.reset}        ${AnsiColors.dim}Render framed store screenshots${AnsiColors.reset}');
@@ -575,6 +592,7 @@ class VgvCli {
     print('  ${AnsiColors.brightCyan}    --no-git${AnsiColors.reset}           ${AnsiColors.dim}Skip git initialization${AnsiColors.reset}');
     print('  ${AnsiColors.brightCyan}    --[no-]fvm${AnsiColors.reset}         ${AnsiColors.dim}Use the SDK pinned by FVM (auto-detected)${AnsiColors.reset}');
     print('  ${AnsiColors.brightCyan}    --fastlane${AnsiColors.reset}         ${AnsiColors.dim}Configure Fastlane (deploy lanes per flavor)${AnsiColors.reset}');
+    print('  ${AnsiColors.brightCyan}    --ci${AnsiColors.reset}               ${AnsiColors.dim}Add GitHub Actions (+ deploy with --fastlane)${AnsiColors.reset}');
     print('  ${AnsiColors.brightCyan}    --dry-run${AnsiColors.reset}          ${AnsiColors.dim}Preview without creating${AnsiColors.reset}');
     print('');
     print('${AnsiColors.brightGreen}${AnsiColors.bold}Examples:${AnsiColors.reset}');

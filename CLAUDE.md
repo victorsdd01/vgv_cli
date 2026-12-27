@@ -97,11 +97,11 @@ vgv screenshots frames --cloud      # biblioteca de frames desde el CDN → ~/.v
 vgv screenshots <manifest>  # render batch (Python + Pillow)
 vgv doctor                  # chequeo del toolchain
 vgv deps                    # audita los pins de dependencias vs pub.dev
-vgv add flavors             # agrega flavors nativos a un proyecto YA existente
+vgv add <ci|flavors|fastlane|lefthook|fvm|icons|splash|seed|agents|window>  # suma UNA configuración a un proyecto YA existente
 vgv config init|show        # presets (vgv.yaml / ~/.vgvrc)
 ```
 
-Flags: `--help/-h`, `--version/-v`, `--update/-u`, `--quick/-q`, `--name/-n`, `--org`, `--output/-o`, `--flavors`, `--no-git`, `--dry-run`, `--fvm/--no-fvm`.
+Flags: `--help/-h`, `--version/-v`, `--update/-u`, `--quick/-q`, `--name/-n`, `--org`, `--output/-o`, `--flavors`, `--no-git`, `--dry-run`, `--fvm/--no-fvm`, `--fastlane`, `--ci`.
 
 `--flavors <lista>` (ej. `dev,staging,prod`) permite elegir flavors **sin** modo interactivo (por defecto los 3); tokens tolerantes (`dev/development`, `stg/stage/staging`, `prod/production`); token inválido → error + `exit(1)`. También sirve como pre-selección en modo interactivo (salta el prompt de flavors). Además `--org/-o/--no-git` ahora se honran aunque caigas a interactivo (antes se ignoraban).
 
@@ -114,7 +114,7 @@ Flags: `--help/-h`, `--version/-v`, `--update/-u`, `--quick/-q`, `--name/-n`, `-
 - Herramientas externas opcionales (se **instruye**, no se auto-instalan): `fvm` (SDK pineado), `mason` (bricks propios), `python3`+Pillow (screenshots), `ruby`+bundler (fastlane), `lefthook`, `cocoapods`
 - Dev: `lints`, `test`
 - **UI interactiva**: `cli_controller.dart` usa `mason_logger` (`prompt`, `confirm`, `chooseOne`, `chooseAny` multi-select ◉/◯, `progress`). Los prompts requieren un TTY real (no se pueden verificar con stdout redirigido).
-- Tests en `test/` (13 archivos, 99 tests: project config, version checker, vgv config/presets, feature generator, model generator, api generator, flutter toolchain/FVM, add runner, dependency versions, cli controller exit codes, fastlane, polish generators, web database assets)
+- Tests en `test/` (18 archivos, 131 tests: project config, version checker, vgv config/presets, feature generator, model generator, api generator, flutter toolchain/FVM, add runner, dependency versions, cli controller exit codes, fastlane, polish generators, web database assets)
 - CI: `.github/workflows/auto-version-bump.yml` (bump automático de versión con `[skip ci]` para evitar loops)
 
 ---
@@ -399,6 +399,16 @@ Revisión pedida por el usuario. El análisis y los tests estaban verdes, pero l
 - **`--fastlane`** (flag de creación, también en `--dry-run` y como respuesta al prompt interactivo).
 - **Editor web multi-idioma** (paridad con `locales` del motor Python): chips de idiomas (agregar con código tipo `es`/`pt-BR`, quitar con ×), cada uno con su título/subtítulo; `state.headline/subtitle` siguen siendo los del idioma activo (sync al cambiar/exportar), así `render()` no cambió. Exportar con >1 idioma: Download = un PNG por idioma (`<base>_<code>.png`), Save = `POST /api/save` con `locale` → `out/<locale>/<name>` (`exportPath()` + `isValidLocaleCode()` en `screenshot_web.dart`; locale inválido → 400). Verificado en el navegador: `out/en` y `out/es` con textos distintos (1290×2796), un solo idioma sigue en `out/`, `../../etc` → 400.
 - **Workflow `merge-back.yml`**: push a `main` → si `develop` no contiene `main`, abre (o reusa) un PR `main → develop` con las instrucciones del conflicto de CHANGELOG (#18). Verificable recién al mergear un PR a `main`.
+
+### 23. CI/CD con GitHub Actions — `vgv add ci` / `--ci` (✅ HECHO, 2026-12-27)
+Pedido del usuario: "¿puede agregar solo el CI-CD en un proyecto creado?". Código: `core/utils/ci_generator.dart` + `core/utils/android_signing.dart`, `ProjectConfig.includeCi`, prompt `_getCiChoice`, flag `--ci`, subcomando `ci` en `add_runner.dart`.
+- **Archivos**: `.github/actions/setup-flutter/action.yml` (compuesta: instala Flutter, `pub get` y **codegen** — los `*.g.dart`/`*.freezed.dart`/l10n están en `.gitignore`, sin esto un clone limpio no compila), `ci.yml` (check → android/web/ios; iOS no corre en PRs por el costo 10x de macOS), `deploy.yml` (solo si hay Fastlane + flavors; tag `v1.2.3` → prod con ese `--build-name`, manual → cualquier flavor/tienda; build number = `run_number + vars.BUILD_NUMBER_OFFSET`; corta antes de compilar si falta un secreto; un *environment* por flavor) y `ci-config.md` (secretos + comandos `gh`).
+- Versión de Flutter: `.fvmrc` si trae un **número** (flutter-action no resuelve `"stable"`), si no la del toolchain local (`FlutterToolchain.flutterVersion()`).
+- `analyze` va con `--no-fatal-infos` a propósito: por defecto `flutter analyze` falla con infos.
+- Re-correr `vgv add ci` conserva lo que exista y solo agrega lo que falte (caso típico: `add ci` → `add fastlane` → `add ci`); `--force` pisa. Avisa si el `ios/fastlane/Fastfile` es viejo (sin `sign_on_ci`) o si el proyecto no está en la raíz del repo git.
+- ⚠️ **Los releases de Android se firmaban con la clave de debug** (Play Store los rechaza): la guía de Fastlane mencionaba `key.properties` pero nadie lo leía. `AndroidSigning.configure()` parchea `build.gradle(.kts)` (lo corren `FastlaneGenerator` y `CiGenerator`; no toca un proyecto que ya tenga `signingConfigs`).
+- **Fastfile de iOS**: `beta` ahora toma `flavor:` (antes solo prod), usa la API key si están las `ASC_*`, y en CI (`is_ci`) arma keychain temporal + certificado `.p12` + perfil con `get_provisioning_profile`.
+- **Verificado**: cada `run:` de los workflows ejecutado sobre un `git clone` limpio con un runner que lee el YAML (check, web, APK, iOS simulador, AAB firmado con un keystore de prueba y contraseña con `\\ $ "`, versión 1.2.3+42), `.xcarchive` de prod sin firmar vía Fastlane, y parámetros del lane de firma contra el código de fastlane 2.243. **No verificado** (requiere cuentas reales): correr en GitHub, firma de iOS en CI y subida a las tiendas.
 
 ### Ideas / features futuras
 - Preguntar en interactivo por state management / arquitectura (ya soportado en enums).
