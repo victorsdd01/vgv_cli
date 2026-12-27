@@ -19,6 +19,10 @@
 /// anything here.
 library;
 
+/// Flutter release lines these versions were verified on with real builds,
+/// newest first. `vgv flutter` recommends the newest release of the first one.
+const List<String> kVerifiedFlutterLines = <String>['3.47', '3.44'];
+
 /// Runtime dependencies: package name -> version constraint.
 const Map<String, String> kDependencyVersions = <String, String>{
   // State management (BLoC stack)

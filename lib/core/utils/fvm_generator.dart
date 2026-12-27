@@ -27,6 +27,23 @@ class FvmGenerator {
     return resolved;
   }
 
+  /// Creates the [sdkPath] link the editor opens the SDK through; `.fvmrc`
+  /// alone does not. Best-effort: `fvm use` creates it later just the same.
+  Future<void> linkSdk(String projectName) async {
+    final version = FlutterToolchain.pinnedVersion(projectName);
+    if (version == null) return;
+    try {
+      await Process.run(
+        'fvm',
+        <String>['use', version, '--force', '--skip-pub-get'],
+        workingDirectory: projectName,
+        runInShell: true,
+      );
+    } catch (_) {
+      // The project builds without it.
+    }
+  }
+
   /// Points the editor at the project-local SDK and ignores the symlink.
   ///
   /// Must run **after** the CLI has written `.vscode/settings.json` and
@@ -107,8 +124,9 @@ class FvmGenerator {
         final parsed = jsonDecode(file.readAsStringSync());
         if (parsed is Map<String, dynamic>) settings.addAll(parsed);
       } catch (_) {
-        // Unparseable settings: start from the FVM keys rather than losing the
-        // file silently — it is regenerated content, not hand-written.
+        // VS Code allows comments, which this parser does not. The file is the
+        // user's: leave it alone (`fvm use` already points it at the SDK).
+        return;
       }
     }
     settings['dart.flutterSdkPath'] = sdkPath;

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:mason_logger/mason_logger.dart';
 import 'package:path/path.dart' as p;
 import '../../core/utils/flutter_toolchain.dart';
+import '../../core/utils/flutter_versions.dart';
 import '../../core/utils/paths.dart';
 import '../../core/utils/vgv_config.dart';
 import '../../domain/entities/project_config.dart';
@@ -12,8 +13,25 @@ class CliController {
   final ProjectRepository _projectRepository;
   final Logger _logger;
 
-  CliController(this._projectRepository, {Logger? logger})
-      : _logger = logger ?? Logger();
+  /// Which Flutter versions can be used, and how to get one.
+  final FlutterVersions _versions;
+
+  /// The Flutter version used when none is chosen.
+  final Future<String?> Function() _currentFlutter;
+
+  /// The repository that creates projects with a given Flutter version.
+  final ProjectRepository Function(String version)? _repositoryFor;
+
+  CliController(
+    this._projectRepository, {
+    Logger? logger,
+    FlutterVersions? versions,
+    Future<String?> Function()? currentFlutter,
+    ProjectRepository Function(String version)? repositoryFor,
+  })  : _logger = logger ?? Logger(),
+        _versions = versions ?? FlutterVersions(),
+        _currentFlutter = currentFlutter ?? (() async => null),
+        _repositoryFor = repositoryFor;
 
   /// Returns the process exit code: 0 on success or user cancel, 1 on error.
   ///
@@ -27,6 +45,7 @@ class CliController {
     bool? fastlane,
     bool? ci,
     PlatformSelection? platforms,
+    String? flutterVersion,
     VgvConfig presets = const VgvConfig(),
   }) async {
     _printWelcomeMessage();
@@ -35,6 +54,7 @@ class CliController {
     var org = _getOrganization(projectName, organization);
     var platformTypes =
         platforms != null ? _usePlatforms(platforms) : _getPlatforms();
+    var flutter = flutterVersion ?? await _getFlutterVersion();
     // If flavors were passed via --flavors, honor them and skip the prompt.
     var selectedFlavors = flavors ?? _getFlavors();
     // --fastlane answers the prompt (for mobile projects, where it applies).
@@ -77,6 +97,7 @@ class CliController {
           iconMasterPath: iconMasterPath,
           includeSplash: includeSplash,
           desktopWindow: desktopWindow,
+          flutterVersion: flutter,
           aiAgents: aiAgents,
         );
 
@@ -98,7 +119,7 @@ class CliController {
       const fields = <String>[
         'Project name', 'Organization', 'Platforms', 'Flavors', 'Fastlane',
         'Lefthook', 'Brand color', 'App icon', 'Splash', 'Desktop window',
-        'AI agents', 'Linter rules', 'GitHub Actions', '← Back',
+        'AI agents', 'Linter rules', 'GitHub Actions', 'Flutter version', '← Back',
       ];
       final f = _selectOne('${lightCyan.wrap('?')} What do you want to change?', fields);
       switch (f) {
@@ -128,6 +149,8 @@ class CliController {
           includeLinterRules = _getLinterRulesChoice();
         case 12:
           includeCi = _getCiChoice(withDeploy: includeFastlane);
+        case 13:
+          flutter = await _getFlutterVersion();
         default:
           break; // ← Back: just re-show the summary
       }
@@ -148,6 +171,7 @@ class CliController {
     bool fastlane = false,
     bool ci = false,
     PlatformSelection? platforms,
+    String? flutterVersion,
     VgvConfig presets = const VgvConfig(),
   }) async {
     _printWelcomeMessage();
@@ -211,6 +235,7 @@ class CliController {
       includeSplash: presets.splash ?? false,
       desktopWindow: (presets.window ?? false) &&
           platformTypes.contains(PlatformType.desktop),
+      flutterVersion: flutterVersion,
       aiAgents: presets.agents ?? const <AiAgent>[],
     );
 
@@ -591,6 +616,34 @@ class CliController {
     return platforms;
   }
 
+  /// Offers the installed Flutter versions and the latest one. Null keeps the
+  /// current one. Only asked with FVM: without it there is nothing to choose.
+  Future<String?> _getFlutterVersion() async {
+    if (!await _versions.hasFvm) return null;
+    final current = await _currentFlutter();
+    final installed = await _versions.installed();
+    final releases = await _versions.stable();
+    final others = <String>[
+      for (final r in installed)
+        if (r.version != current) r.version,
+    ];
+    final latest = releases.isEmpty ? null : releases.first.version;
+    final download = latest != null && latest != current && !others.contains(latest);
+    if (others.isEmpty && !download) return null;
+
+    String unverified(String version) =>
+        FlutterVersions.isVerified(version) ? '' : ', not verified with vgv yet';
+    final choice = _selectOne(
+      '${lightCyan.wrap('?')} Flutter version',
+      <String>[
+        current == null ? 'The one on your PATH' : '$current (current)',
+        for (final version in others) '$version (installed${unverified(version)})',
+        if (download) '$latest (latest, downloads a few GB${unverified(latest)})',
+      ],
+    );
+    return choice == 0 ? null : <String>[...others, if (download) latest][choice - 1];
+  }
+
   List<Flavor> _getFlavors() {
     final idx = _selectMany(
       '${lightCyan.wrap('?')} Which flavors do you want to generate? '
@@ -739,6 +792,9 @@ class CliController {
       ..info('  ${label('Architecture:')}  ${value('Clean Architecture')}')
       ..info('  ${label('Code Gen:')}      ${value('Freezed')}')
       ..info('  ${label('Flavors:')}       ${value(config.flavors.map((f) => f.displayName).join(', '))}');
+    if (config.flutterVersion != null) {
+      _logger.info('  ${label('Flutter:')}       ${value('${config.flutterVersion} (pinned with FVM)')}');
+    }
     if (config.includeLinterRules) {
       _logger.info('  ${label('Linter:')}        ${value('Custom Rules')}');
     }
@@ -840,7 +896,23 @@ class CliController {
   Future<bool> _createProject(ProjectConfig config) async {
     _logger.info('');
 
-    if (!await _projectRepository.isFlutterInstalled()) {
+    final version = config.flutterVersion;
+    if (version != null && !await _versions.isInstalled(version)) {
+      _logger.info('  Flutter $version is not installed yet. '
+          'FVM downloads it now (a few GB).');
+      if (!await _versions.install(version)) {
+        _logger
+          ..err('FVM could not install Flutter $version.')
+          ..info(styleDim.wrap('  Nothing was created. Check your connection and disk space.'));
+        return false;
+      }
+      _logger.info('');
+    }
+    final repository = version == null || _repositoryFor == null
+        ? _projectRepository
+        : _repositoryFor(version);
+
+    if (!await repository.isFlutterInstalled()) {
       _logger
         ..err('Flutter is not installed or not on your PATH.')
         ..info(styleDim.wrap('  Install Flutter, verify with `flutter doctor`, then retry.'));
@@ -850,7 +922,7 @@ class CliController {
     final progress = _logger.progress('Creating Flutter project...');
 
     try {
-      final warnings = await _projectRepository.createProject(config);
+      final warnings = await repository.createProject(config);
       progress.complete(
         warnings.isEmpty
             ? 'Project created successfully'

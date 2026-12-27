@@ -17,6 +17,7 @@ class VgvConfig {
     this.flavors,
     this.git,
     this.fvm,
+    this.flutter,
     this.bricksUrl,
     this.bricksRef,
     this.platforms,
@@ -39,6 +40,9 @@ class VgvConfig {
 
   /// Force FVM on/off. When null the CLI auto-detects an FVM-pinned project.
   final bool? fvm;
+
+  /// Flutter version for new projects (`3.47.5`, `3.47` or `stable`).
+  final String? flutter;
 
   /// Default git repository for `vgv gen brick`.
   final String? bricksUrl;
@@ -99,6 +103,7 @@ class VgvConfig {
       flavors: proj.flavors ?? g.flavors,
       git: proj.git ?? g.git,
       fvm: proj.fvm ?? g.fvm,
+      flutter: proj.flutter ?? g.flutter,
       bricksUrl: proj.bricksUrl ?? g.bricksUrl,
       bricksRef: proj.bricksRef ?? g.bricksRef,
       platforms: proj.platforms ?? g.platforms,
@@ -125,7 +130,8 @@ class VgvConfig {
   }
 
   static const Set<String> _keys = <String>{
-    'org', 'organization', 'output', 'flavors', 'git', 'fvm', 'bricks',
+    'org', 'organization', 'output', 'flavors', 'git', 'fvm', 'flutter',
+    'bricks',
     'platforms', 'fastlane', 'ci', 'lefthook', 'linter', 'splash', 'window',
     'agents', 'seed', 'icon',
   };
@@ -189,6 +195,13 @@ class VgvConfig {
       warnings.add('"seed" must be a hex color like 4B60AA, not "$rawSeed"');
     }
 
+    // Unquoted, YAML reads 3.50 as the number 3.5: another version.
+    final rawFlutter = map['flutter'];
+    if (rawFlutter is num) {
+      warnings.add('"flutter" must be a full version like 3.47.5, "3.47" in '
+          'quotes, or stable, not $rawFlutter');
+    }
+
     final flavors = list('flavors', Flavor.tryParse)?.toSet();
     return VgvConfig(
       organization: (map['org'] ?? map['organization'])?.toString(),
@@ -198,6 +211,7 @@ class VgvConfig {
           : Flavor.values.where(flavors.contains).toList(),
       git: flag('git'),
       fvm: flag('fvm'),
+      flutter: rawFlutter is num ? null : rawFlutter?.toString(),
       bricksUrl: _brick(map, 'url'),
       bricksRef: _brick(map, 'ref'),
       platforms: platforms,
@@ -260,6 +274,9 @@ git: true
 # Run Flutter/Dart through FVM. Omit to auto-detect (uses FVM when the project
 # is pinned with .fvmrc/.fvm and `fvm` is installed).
 # fvm: true
+
+# Flutter version for new projects, pinned with FVM: 3.47.5, "3.47" or stable.
+# flutter: stable
 
 # Your own Mason bricks, used by `vgv gen brick`.
 # bricks:

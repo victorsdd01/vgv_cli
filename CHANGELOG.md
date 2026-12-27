@@ -21,6 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `ci-config.md` lists every secret with the `gh` command to create it.
   - Files you edited are kept; re-running after `vgv add fastlane` only adds
     the deploy workflow.
+- **Choose the Flutter version, and move projects between versions** (with
+  FVM):
+  - `vgv -n my_app --flutter 3.47.5` (or `3.47`, `stable`; also a question of
+    the wizard and `flutter:` in the presets) creates the project with that
+    version and pins it.
+  - `vgv flutter` shows the version in use, the latest and the recommended one.
+  - `vgv flutter 3.47.5` migrates a project: it pins the version, changes only
+    the dependencies that need it, regenerates the code, runs `dart fix` and
+    analyzes. If the dependencies do not resolve, it undoes everything.
 - **`--platforms android,ios,web,windows,macos,linux`** (or `mobile`,
   `desktop`, `all`) to choose platforms without the wizard.
 - **Presets for every choice** in `vgv.yaml` / `~/.vgvrc`: `platforms`,
@@ -286,6 +295,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   counter smoke test was left in `test/`, but the app it tests is replaced
   (it also blocked lefthook's `pre-push`). It is removed, and projects now
   ship a real test for `AuthRepositoryImpl`.
+- **Nobody could sign in on macOS, and no request worked.** The keychain
+  rejected every write (-34018) and the sandbox blocked outgoing connections.
+  Each app now has its own entry in the login keychain, and the network
+  permission.
+- Projects created with FVM pointed VS Code at an SDK link that did not exist
+  until `fvm use`; it is created with the project now. A `settings.json` with
+  comments is no longer replaced.
 - **The log screen of new projects was broken since talker_flutter 5.4.0**
   (2026-12-22): it moved to `material_ui`, builds fine and fails when opened.
   talker is held below 5.4, and projects ship a test that opens the screen.

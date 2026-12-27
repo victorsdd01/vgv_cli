@@ -108,4 +108,13 @@ somethingElse: 42
       expect(c.git, isTrue);
     });
   });
+
+  test('flutter: a version or stable, never a number YAML would shorten', () {
+    expect(VgvConfig.fromYamlString('flutter: 3.47.5').flutter, '3.47.5');
+    expect(VgvConfig.fromYamlString('flutter: "3.50"').flutter, '3.50');
+    expect(VgvConfig.fromYamlString('flutter: stable').flutter, 'stable');
+    final number = VgvConfig.fromYamlString('flutter: 3.50');
+    expect(number.flutter, isNull);
+    expect(number.warnings.single, contains('"flutter"'));
+  });
 }

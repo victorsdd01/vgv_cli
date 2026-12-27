@@ -40,5 +40,12 @@ class DependencyInjection {
       );
 
   // Controllers
-  CliController get cliController => CliController(projectRepository);
+  CliController get cliController => CliController(
+        projectRepository,
+        currentFlutter: toolchain.flutterVersion,
+        // Another Flutter version means another toolchain for every step.
+        repositoryFor: (version) => DependencyInjection._(
+          toolchain: FlutterToolchain(useFvm: true, version: version),
+        ).projectRepository,
+      );
 } 

@@ -64,6 +64,7 @@ vgv -q -n my_app
 | `--platforms <list>` | | `android,ios,web,windows,macos,linux`, or `mobile`, `desktop`, `all` (default `android,ios,web`) |
 | `--fastlane` | | Configure Fastlane (deploy lanes per flavor) |
 | `--ci` | | Add GitHub Actions (CI, plus deploy with `--fastlane`) |
+| `--flutter <version>` | | Create the project with this Flutter and pin it (needs FVM): `3.47.5`, `3.47`, `stable` |
 | `--fvm` / `--no-fvm` | | Run through FVM (auto-detected on FVM-pinned projects) |
 | `--no-git` | | Skip git initialization |
 | `--dry-run` | | Preview without creating files |
@@ -141,6 +142,26 @@ A project that already has some of them only gets the missing ones, for example
 Flags: `--flavors dev,prod`, `--app-name <name>`, `--force`, and
 `--bundle-id <id>` when the current id cannot be detected.
 
+### Flutter Version
+
+| Command | Description |
+|---------|-------------|
+| `vgv flutter` | The Flutter this project uses, the latest one and the one vgv recommends |
+| `vgv flutter 3.47.5` | Move this project to that version (also `3.47` or `stable`) |
+| `vgv -n my_app --flutter 3.47.5` | Create a project with that version |
+
+Both need [FVM](https://fvm.app), which keeps one Flutter per project; vgv
+downloads the version if you don't have it. Moving a project:
+
+1. pins the new version (`.fvmrc`, the editor and the version in your GitHub
+   Actions workflows);
+2. changes only the dependencies that cannot stay the same with it;
+3. regenerates the code, runs `dart fix --apply` and analyzes.
+
+If the dependencies do not resolve, the project is left as it was. It asks you
+to commit first, so you can review the change or undo it. `--dry-run` shows the
+plan. Then build every platform you ship.
+
 ### Utilities
 
 | Command | Description |
@@ -168,7 +189,7 @@ agents: [claude, cursor]
 seed: "4B60AA"
 ```
 
-Also: `git`, `fvm`, `linter`, `splash`, `window`, `icon` and `bricks`.
+Also: `git`, `fvm`, `flutter`, `linter`, `splash`, `window`, `icon` and `bricks`.
 Precedence: **flags > `vgv.yaml` > `~/.vgvrc`**; `--no-fastlane` and `--no-ci`
 turn a preset off for one project.
 

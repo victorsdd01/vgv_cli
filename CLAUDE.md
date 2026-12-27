@@ -96,12 +96,13 @@ vgv screenshots web         # editor visual en el browser
 vgv screenshots frames --cloud      # biblioteca de frames desde el CDN → ~/.vgv/frames
 vgv screenshots <manifest>  # render batch (Python + Pillow)
 vgv doctor                  # chequeo del toolchain
+vgv flutter [versión]       # qué Flutter usar (sin args) o migrar el proyecto a otra versión
 vgv deps                    # audita los pins de dependencias vs pub.dev
 vgv add <ci|flavors|fastlane|lefthook|fvm|icons|splash|seed|agents|window>  # suma UNA configuración a un proyecto YA existente
 vgv config init|show        # presets (vgv.yaml / ~/.vgvrc)
 ```
 
-Flags: `--help/-h`, `--version/-v`, `--update/-u`, `--quick/-q`, `--name/-n`, `--org`, `--output/-o`, `--flavors`, `--no-git`, `--dry-run`, `--fvm/--no-fvm`, `--fastlane`, `--ci`.
+Flags: `--help/-h`, `--version/-v`, `--update/-u`, `--quick/-q`, `--name/-n`, `--org`, `--output/-o`, `--flavors`, `--no-git`, `--dry-run`, `--fvm/--no-fvm`, `--flutter`, `--fastlane`, `--ci`.
 
 `--flavors <lista>` (ej. `dev,staging,prod`) permite elegir flavors **sin** modo interactivo (por defecto los 3); tokens tolerantes (`dev/development`, `stg/stage/staging`, `prod/production`); token inválido → error + `exit(1)`. También sirve como pre-selección en modo interactivo (salta el prompt de flavors). Además `--org/-o/--no-git` ahora se honran aunque caigas a interactivo (antes se ignoraban).
 
@@ -114,7 +115,7 @@ Flags: `--help/-h`, `--version/-v`, `--update/-u`, `--quick/-q`, `--name/-n`, `-
 - Herramientas externas opcionales (se **instruye**, no se auto-instalan): `fvm` (SDK pineado), `mason` (bricks propios), `python3`+Pillow (screenshots), `ruby`+bundler (fastlane), `lefthook`, `cocoapods`
 - Dev: `lints`, `test`
 - **UI interactiva**: `cli_controller.dart` usa `mason_logger` (`prompt`, `confirm`, `chooseOne`, `chooseAny` multi-select ◉/◯, `progress`). Los prompts requieren un TTY real (no se pueden verificar con stdout redirigido).
-- Tests en `test/` (23 archivos, 211 tests: project config, version checker, vgv config/presets, feature generator, model generator, api generator, flutter toolchain/FVM, add runner, dependency versions, cli controller exit codes, fastlane, polish generators, web database assets)
+- Tests en `test/` (27 archivos, 235 tests: project config, version checker, vgv config/presets, feature generator, model generator, api generator, flutter toolchain/FVM, add runner, dependency versions, cli controller exit codes, fastlane, polish generators, web database assets)
 - CI: `.github/workflows/auto-version-bump.yml` (bump automático de versión con `[skip ci]` para evitar loops)
 
 ---
@@ -422,6 +423,21 @@ Pedido del usuario: delegar un agente que pruebe, arregle y agregue features. Tr
 - `add flavors` ya **no** exige que el app id termine en el nombre de la carpeta (reemplaza la restricción de #20) y agrega solo los flavors que falten; avisa si Fastlane o `deploy.yml` quedaron desactualizados.
 - Los tests corren con `concurrency: 1` (`dart_test.yaml`): varios cambian `Directory.current`, que es de todo el proceso.
 - **Pendiente**: `launch.json` no se actualiza al sumar un flavor; en Android 8+ una app con ícono adaptativo propio no mostraría el banner del flavor (leído en el código, sin probar); `gen api` manda los campos nulos como `null`.
+
+### 25. Versión de Flutter + macOS (✅ HECHO, 2026-12-27)
+**Elegir y migrar la versión de Flutter** (pedido del usuario). Todo se apoya en FVM; sin FVM hay un solo SDK global y el CLI lo dice.
+- `core/utils/flutter_versions.dart` (`FlutterVersions`): lista de releases estables (`releases_<os>.json`), instaladas (`fvm api list`), `resolve('3.47.5' | '3.47' | 'stable')`, `recommended()`. Errores = `FlutterVersionException` (exit 1).
+- Crear: `--flutter`, `flutter:` en `vgv.yaml` (⚠️ sin comillas YAML lee `3.50` como `3.5` → warning) o la pregunta del asistente (solo con FVM). `ProjectConfig.flutterVersion` → `CliController._repositoryFor(version)` arma otro `ProjectRepository` con `FlutterToolchain(useFvm: true, version:)`. `flutter create` corre con `fvm spawn <v>` (`flutterUnpinned`); después manda el `.fvmrc`.
+- Migrar: `vgv flutter <v>` (`flutter_runner.dart`): exige git limpio (`--force` lo salta) → backup → `fvm use` → pubspec (`sdk_migration.dart`) → `pub get` (si falla, **restaura todo**) → workflows de `.github` → intl_utils/build_runner → base web → `dart fix` → format (solo si estaba formateado con el SDK viejo) → analyze.
+- `SdkMigration` cambia **lo mínimo**: en proyectos vgv (`lib/application/injector.dart`), los paquetes cuyo pin difiere entre los dos Dart; en ajenos, solo `freezed`. Respeta un major elegido por el usuario. El `sdk:` solo sube si subió algún paquete.
+- `kVerifiedFlutterLines` (`dependency_versions.dart`): líneas probadas con builds reales; actualizarla al verificar una nueva. **Flutter 3.50 (Dart 3.14) ya salió y NO está verificada.**
+- `FvmGenerator.linkSdk()`: con `--fvm` el editor apuntaba a `.fvm/flutter_sdk`, que no existía hasta `fvm use`.
+
+**macOS** (encontrado al usar la app, no solo abrirla): el registro fallaba siempre (-34018: el llavero "data protection" exige perfil de aprovisionamiento) y ningún pedido HTTP salía (falta `com.apple.security.network.client`, que `flutter create` no pone).
+- `MacOsOptions(accountName: '<proyecto>', usesDataProtectionKeychain: false)`. ⚠️ El `accountName` propio es obligatorio: en el llavero de sesión, el nombre por defecto lo comparten **todas** las apps que usan el paquete, y un `deleteAll()` borraría lo de otra.
+- `core/utils/macos_entitlements.dart` agrega el permiso de red a Debug y Release.
+- Límite: sin equipo de firma (firma ad hoc), macOS vuelve a pedir permiso del llavero tras cada recompilación.
+- **Para probar apps de escritorio, un test de integración** (`flutter test integration_test -d macos`): computer-use en segundo plano no puede escribir `.` ni `@` en Flutter. Web: un navegador Chromium headless con perfil temporal por CDP sí corre el `SharedWorker` que el navegador integrado bloquea.
 
 ### Ideas / features futuras
 - Preguntar en interactivo por state management / arquitectura (ya soportado en enums).

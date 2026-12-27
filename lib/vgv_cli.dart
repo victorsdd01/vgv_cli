@@ -10,6 +10,8 @@ import 'core/utils/ansi_colors.dart';
 import 'core/utils/add_runner.dart';
 import 'core/utils/deps_runner.dart';
 import 'core/utils/doctor_runner.dart';
+import 'core/utils/flutter_runner.dart';
+import 'core/utils/flutter_versions.dart';
 import 'core/utils/gen_runner.dart';
 import 'core/utils/paths.dart';
 import 'core/utils/screenshot_runner.dart';
@@ -123,6 +125,11 @@ class VgvCli {
         'fvm',
         help: 'Run Flutter/Dart through FVM (auto-detected when the project '
             'is FVM-pinned; use --no-fvm to force the global SDK)',
+      )
+      ..addOption(
+        'flutter',
+        help: 'Flutter version to create the project with and pin it to, '
+            'through FVM: 3.47.5, 3.47 or stable',
       );
   }
 
@@ -147,6 +154,9 @@ class VgvCli {
       }
       if (arguments.isNotEmpty && arguments.first == 'deps') {
         exit(await DepsRunner().run(arguments.sublist(1)));
+      }
+      if (arguments.isNotEmpty && arguments.first == 'flutter') {
+        exit(await FlutterRunner().run(arguments.sublist(1)));
       }
       if (arguments.isNotEmpty && arguments.first == 'config') {
         exit(_runConfig(arguments.sublist(1)));
@@ -223,8 +233,19 @@ class VgvCli {
         exit(1);
       }
 
+      final noFvm =
+          _argResults.wasParsed('fvm') && !(_argResults['fvm'] as bool);
+      final flutterFlag = _argResults['flutter'] as String?;
+      if (noFvm && flutterFlag != null) {
+        throw const FormatException('--flutter picks the version through FVM, '
+            'so it cannot be used with --no-fvm.');
+      }
+      final flutterVersion =
+          await _flutterVersion(flutterFlag ?? (noFvm ? null : config.flutter));
+
       if (dryRun) {
         exit(_runDryRun(
+          flutterVersion: flutterVersion,
           projectName: projectName,
           organization: organization,
           outputDir: outputDir,
@@ -257,6 +278,7 @@ class VgvCli {
           fastlane: fastlane ?? false,
           ci: ci ?? false,
           platforms: platforms,
+          flutterVersion: flutterVersion,
           presets: config,
         ));
       }
@@ -271,8 +293,15 @@ class VgvCli {
         fastlane: fastlane,
         ci: ci,
         platforms: platforms,
+        flutterVersion: flutterVersion,
         presets: config,
       ));
+    } on FlutterVersionException catch (e) {
+      _printError(e.message);
+      if (e.hint != null) {
+        print('${AnsiColors.dim}   ${e.hint}${AnsiColors.reset}');
+      }
+      exit(1);
     } on FormatException catch (e) {
       // Unknown flag / missing option value (ArgParserException).
       _printError(e.message);
@@ -285,8 +314,25 @@ class VgvCli {
   }
 
   static const List<String> _commands = <String>[
-    'gen', 'add', 'screenshots', 'config', 'deps', 'doctor',
+    'gen', 'add', 'flutter', 'screenshots', 'config', 'deps', 'doctor',
   ];
+
+  /// The release to create a project with, for what `--flutter` or the presets
+  /// say. Null when they say nothing, or when it is the global SDK of a machine
+  /// without FVM.
+  Future<String?> _flutterVersion(String? wanted) async {
+    if (wanted == null) return null;
+    final versions = FlutterVersions();
+    final release = await versions.resolve(wanted);
+    if (await versions.hasFvm) return release.version;
+    final global = await const FlutterToolchain.global().flutterVersion();
+    if (global == release.version) return null;
+    throw FlutterVersionException(
+      'Flutter ${release.version} needs FVM: '
+          '${global == null ? 'there is no global Flutter' : 'your global Flutter is $global'}.',
+      'Install it with `dart pub global activate fvm` and try again.',
+    );
+  }
 
   /// `vgv <something>` that is no command. Falling through to the interactive
   /// mode would ignore what was typed.
@@ -378,6 +424,7 @@ class VgvCli {
     bool? fastlane,
     bool? ci,
     PlatformSelection? platforms,
+    String? flutterVersion,
     VgvConfig presets = const VgvConfig(),
   }) async {
     await Isolate.spawn(_restoreCursorOnInterrupt, null);
@@ -389,6 +436,7 @@ class VgvCli {
       fastlane: fastlane,
       ci: ci,
       platforms: platforms,
+      flutterVersion: flutterVersion,
       presets: presets,
     );
   }
@@ -404,6 +452,7 @@ class VgvCli {
     bool fastlane = false,
     bool ci = false,
     PlatformSelection? platforms,
+    String? flutterVersion,
     VgvConfig presets = const VgvConfig(),
   }) {
     final nameProblem =
@@ -437,6 +486,9 @@ class VgvCli {
     print('${AnsiColors.dim}   Project Name:  ${AnsiColors.reset}${AnsiColors.brightYellow}${projectName ?? "<interactive>"}${AnsiColors.reset}');
     print('${AnsiColors.dim}   Organization:  ${AnsiColors.reset}${AnsiColors.brightYellow}$org${AnsiColors.reset}');
     print('${AnsiColors.dim}   Platforms:     ${AnsiColors.reset}${AnsiColors.brightYellow}${projectName == null && platforms == null ? '<interactive>' : selection}${AnsiColors.reset}');
+    if (flutterVersion != null) {
+      print('${AnsiColors.dim}   Flutter:       ${AnsiColors.reset}${AnsiColors.brightYellow}$flutterVersion (pinned with FVM)${AnsiColors.reset}');
+    }
     print('${AnsiColors.dim}   Output:        ${AnsiColors.reset}${AnsiColors.brightYellow}${outputDir ?? Directory.current.path}${AnsiColors.reset}');
     print('${AnsiColors.dim}   Git:           ${AnsiColors.reset}${AnsiColors.brightYellow}${noGit ? 'skipped (--no-git)' : 'git init'}${AnsiColors.reset}');
     print('');
@@ -510,6 +562,7 @@ class VgvCli {
     bool fastlane = false,
     bool ci = false,
     PlatformSelection? platforms,
+    String? flutterVersion,
     VgvConfig presets = const VgvConfig(),
   }) {
     return _cliController.runWithFlags(
@@ -522,6 +575,7 @@ class VgvCli {
       fastlane: fastlane,
       ci: ci,
       platforms: platforms,
+      flutterVersion: flutterVersion,
       presets: presets,
     );
   }
@@ -665,6 +719,7 @@ class VgvCli {
         row('git', c.git, '(default: true)');
         row('fvm', c.fvm, '(auto-detect)');
         for (final (key, value) in <(String, Object?)>[
+          ('flutter', c.flutter),
           ('fastlane', c.fastlane),
           ('ci', c.ci),
           ('lefthook', c.lefthook),
@@ -716,6 +771,7 @@ class VgvCli {
     print('  ${AnsiColors.brightYellow}$_appName${AnsiColors.reset} ${AnsiColors.brightCyan}gen api <N> --from spec.yaml${AnsiColors.reset}  ${AnsiColors.dim}Typed client + models from an OpenAPI spec${AnsiColors.reset}');
     print('  ${AnsiColors.brightYellow}$_appName${AnsiColors.reset} ${AnsiColors.brightCyan}gen brick [name]${AnsiColors.reset}              ${AnsiColors.dim}Render one of your own Mason bricks${AnsiColors.reset}');
     print('  ${AnsiColors.brightYellow}$_appName${AnsiColors.reset} ${AnsiColors.brightCyan}add <ci|flavors|fastlane|…>${AnsiColors.reset}   ${AnsiColors.dim}Add CI/CD, flavors, Fastlane, FVM, icons… to an existing project${AnsiColors.reset}');
+    print('  ${AnsiColors.brightYellow}$_appName${AnsiColors.reset} ${AnsiColors.brightCyan}flutter [version]${AnsiColors.reset}             ${AnsiColors.dim}Which Flutter to use, or move the project to another version${AnsiColors.reset}');
     print('  ${AnsiColors.brightYellow}$_appName${AnsiColors.reset} ${AnsiColors.brightCyan}screenshots web${AnsiColors.reset}               ${AnsiColors.dim}Visual store-screenshot editor in the browser${AnsiColors.reset}');
     print('  ${AnsiColors.brightYellow}$_appName${AnsiColors.reset} ${AnsiColors.brightCyan}screenshots --init${AnsiColors.reset}            ${AnsiColors.dim}Scaffold a store-screenshots manifest${AnsiColors.reset}');
     print('  ${AnsiColors.brightYellow}$_appName${AnsiColors.reset} ${AnsiColors.brightCyan}screenshots <manifest>${AnsiColors.reset}        ${AnsiColors.dim}Render framed store screenshots${AnsiColors.reset}');
@@ -737,6 +793,7 @@ class VgvCli {
     print('  ${AnsiColors.brightCyan}    --platforms <list>${AnsiColors.reset} ${AnsiColors.dim}android,ios,web,windows,macos,linux (default android,ios,web)${AnsiColors.reset}');
     print('  ${AnsiColors.brightCyan}    --no-git${AnsiColors.reset}           ${AnsiColors.dim}Skip git initialization${AnsiColors.reset}');
     print('  ${AnsiColors.brightCyan}    --[no-]fvm${AnsiColors.reset}         ${AnsiColors.dim}Use the SDK pinned by FVM (auto-detected)${AnsiColors.reset}');
+    print('  ${AnsiColors.brightCyan}    --flutter <version>${AnsiColors.reset} ${AnsiColors.dim}Flutter to create it with: 3.47.5, 3.47, stable (needs FVM)${AnsiColors.reset}');
     print('  ${AnsiColors.brightCyan}    --fastlane${AnsiColors.reset}         ${AnsiColors.dim}Configure Fastlane (deploy lanes per flavor)${AnsiColors.reset}');
     print('  ${AnsiColors.brightCyan}    --ci${AnsiColors.reset}               ${AnsiColors.dim}Add GitHub Actions (+ deploy with --fastlane)${AnsiColors.reset}');
     print('  ${AnsiColors.brightCyan}    --dry-run${AnsiColors.reset}          ${AnsiColors.dim}Preview without creating${AnsiColors.reset}');
@@ -748,6 +805,7 @@ class VgvCli {
     print('  ${AnsiColors.dim}$_appName -n my_app -o ~/projects --no-git${AnsiColors.reset}');
     print('  ${AnsiColors.dim}$_appName -q -n my_app --flavors dev,prod${AnsiColors.reset}');
     print('  ${AnsiColors.dim}$_appName -q -n my_app --platforms ios,macos${AnsiColors.reset}');
+    print('  ${AnsiColors.dim}$_appName -q -n my_app --flutter 3.47.5${AnsiColors.reset}');
     print('  ${AnsiColors.dim}$_appName --dry-run -n test_app${AnsiColors.reset}');
     print('');
     print('${AnsiColors.brightGreen}${AnsiColors.bold}Features:${AnsiColors.reset}');

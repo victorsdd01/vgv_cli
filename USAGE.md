@@ -156,6 +156,8 @@ vgv add flavors --flavors staging  # only some, or one more than you have
 
 # Utilities
 vgv doctor                         # check the toolchain (Flutter/Dart/git + optional)
+vgv flutter                        # Flutter in use, latest and recommended
+vgv flutter 3.47.5                 # move this project to another Flutter (FVM)
 vgv deps                           # audit the pinned dependency versions
 vgv config init                    # create a vgv.yaml with your presets
 vgv -u                             # update the CLI
@@ -163,7 +165,8 @@ vgv -h                             # full help
 ```
 
 Useful create flags: `--name/-n`, `--org`, `--output/-o`, `--flavors`, `--platforms`, `--quick/-q`,
-`--no-git`, `--dry-run`, `--fvm`/`--no-fvm`. Precedence for presets:
+`--no-git`, `--dry-run`, `--fvm`/`--no-fvm`,
+`--flutter <version>`. Precedence for presets:
 **flags > `vgv.yaml` > `~/.vgvrc`**.
 
 **FVM:** if `fvm` is installed and the project is pinned (`.fvmrc`/`.fvm/`), vgv

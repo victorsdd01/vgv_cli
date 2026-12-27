@@ -58,7 +58,8 @@ class ProjectRepositoryImpl implements ProjectRepository {
     // When running through FVM, pin the new project to the same SDK so every
     // later step (and the editor) uses that version instead of a global one.
     if (_toolchain.useFvm) {
-      await const FvmGenerator().pinSdk(config.projectName);
+      await const FvmGenerator()
+          .pinSdk(config.projectName, version: _toolchain.version);
     }
 
     // Configure native flavors (Android product flavors + iOS build
@@ -110,6 +111,7 @@ class ProjectRepositoryImpl implements ProjectRepository {
     // Editor + ignore rules for FVM go last: the steps above (re)write
     // .vscode/settings.json and .gitignore, so configuring earlier is lost.
     if (_toolchain.useFvm) {
+      await const FvmGenerator().linkSdk(config.projectName);
       const FvmGenerator().configureEditor(config.projectName);
     }
 

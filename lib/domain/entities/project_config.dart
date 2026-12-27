@@ -48,6 +48,10 @@ class ProjectConfig {
   /// (window_manager). Only meaningful for desktop targets.
   final bool desktopWindow;
 
+  /// Flutter version to create the project with and pin it to, through FVM.
+  /// Null = whatever `flutter` runs here.
+  final String? flutterVersion;
+
   /// AI agents to generate a coding-rules file for (BLoC+freezed,
   /// TStateless/TStateful, no setState, Clean Architecture…). Empty = none.
   final List<AiAgent> aiAgents;
@@ -73,6 +77,7 @@ class ProjectConfig {
     this.includeCi = false,
     this.seedColorHex,
     this.iconMasterPath,
+    this.flutterVersion,
     this.includeSplash = false,
     this.desktopWindow = false,
     this.aiAgents = const [],

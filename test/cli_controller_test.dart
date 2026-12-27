@@ -1,6 +1,7 @@
 import 'package:mason_logger/mason_logger.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:vgv_cli/core/utils/flutter_versions.dart';
 import 'package:vgv_cli/core/utils/vgv_config.dart';
 import 'package:vgv_cli/domain/entities/project_config.dart';
 import 'package:vgv_cli/domain/repositories/project_repository.dart';
@@ -31,6 +32,11 @@ class _FakeRepository implements ProjectRepository {
 
   @override
   Future<void> addCleanArchitecture(String p) async {}
+}
+
+class _InstalledVersions extends FlutterVersions {
+  @override
+  Future<bool> isInstalled(String version) async => true;
 }
 
 void main() {
@@ -77,6 +83,26 @@ void main() {
       expect(code, 0);
       expect(repo.created, isNotNull);
     }, skip: CliController.hasTerminal ? 'needs a non-TTY run' : false);
+
+    test('--flutter creates the project with that version', () async {
+      final current = _FakeRepository();
+      final other = _FakeRepository();
+      final asked = <String>[];
+      final code = await CliController(
+        current,
+        logger: Logger(level: Level.quiet),
+        versions: _InstalledVersions(),
+        repositoryFor: (version) {
+          asked.add(version);
+          return other;
+        },
+      ).runWithFlags(
+          projectName: 'ok_app', quickMode: true, flutterVersion: '3.44.8');
+      expect(code, 0);
+      expect(asked, <String>['3.44.8']);
+      expect(current.created, isNull);
+      expect(other.created?.flutterVersion, '3.44.8');
+    });
 
     test('--fastlane reaches the config; off by default', () async {
       final withFlag = _FakeRepository();

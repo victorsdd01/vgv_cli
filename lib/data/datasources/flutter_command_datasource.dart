@@ -116,7 +116,7 @@ class FlutterCommandDataSourceImpl implements FlutterCommandDataSource {
 
     final result = await Process.run(
       _toolchain.executable,
-      _toolchain.flutter(args),
+      _toolchain.flutterUnpinned(args),
       workingDirectory: Directory.current.path,
       runInShell: true,
     );
@@ -135,7 +135,7 @@ class FlutterCommandDataSourceImpl implements FlutterCommandDataSource {
   Future<bool> isFlutterInstalled() async {
     try {
       final result = await Process.run(
-          _toolchain.executable, _toolchain.flutter(<String>['--version']),
+          _toolchain.executable, _toolchain.flutterUnpinned(<String>['--version']),
           runInShell: true);
       return result.exitCode == 0;
     } catch (e) {
