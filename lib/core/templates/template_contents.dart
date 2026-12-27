@@ -436,6 +436,12 @@ class SecureStorageUtils {
     iOptions: IOSOptions(
       accessibility: KeychainAccessibility.first_unlock_this_device,
     ),
+    // Without a provisioning profile, the macOS data-protection keychain
+    // rejects every write (-34018), so this uses the login keychain. Its
+    // entries are shared by name between apps: accountName keeps them apart.
+    // Until you set a signing team in Xcode, macOS asks for permission again
+    // after each rebuild.
+    mOptions: MacOsOptions(accountName: '{{project_name}}', usesDataProtectionKeychain: false),
   );
 
   Future<void> write(String key, String value) => _storage.write(key: key, value: value);

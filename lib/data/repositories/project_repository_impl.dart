@@ -5,6 +5,7 @@ import '../../core/utils/analysis_options_generator.dart';
 import '../../core/utils/ci_generator.dart';
 import '../../core/utils/fastlane_generator.dart';
 import '../../core/utils/lefthook_generator.dart';
+import '../../core/utils/macos_entitlements.dart';
 import '../../core/utils/polish_generators.dart';
 import '../../core/utils/theme_seed_generator.dart';
 import '../../core/utils/web_database_assets.dart';
@@ -63,6 +64,8 @@ class ProjectRepositoryImpl implements ProjectRepository {
     // Configure native flavors (Android product flavors + iOS build
     // configs/schemes) right after the native folders are generated.
     await _fileSystemDataSource.configureFlavors(config);
+
+    const MacosEntitlements().allowNetwork(config.projectName);
 
     await _fileSystemDataSource.addDependencies(
       config.projectName, 
