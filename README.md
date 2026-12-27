@@ -162,6 +162,10 @@ If the dependencies do not resolve, the project is left as it was. It asks you
 to commit first, so you can review the change or undo it. `--dry-run` shows the
 plan. Then build every platform you ship.
 
+Flutter 3.50 moved Material to the `material_ui` package. vgv moves its own
+projects there and back, imports and packages together; in other projects it
+leaves your imports alone, since they still work.
+
 ### Utilities
 
 | Command | Description |
@@ -272,7 +276,7 @@ Would create:
 | **Clean Architecture** | Domain, Data, and Presentation layers properly structured |
 | **BLoC Pattern** | State management with Freezed for immutable states |
 | **Native Flavors** | Real dev/staging/prod flavors — Android `productFlavors` + iOS build configs & schemes, with a bundle-id suffix and app name per flavor |
-| **Per-flavor App Icons** | dev/staging get a diagonal banner on the icon so you can tell builds apart |
+| **Per-flavor App Icons** | dev/staging get a diagonal banner on the icon, yours included, so you can tell builds apart |
 | **Environment Configuration** | Dev, Staging, and Production environments ready to use |
 | **Internationalization** | English and Spanish translations pre-configured (intl_utils) |
 | **Authentication Flow** | Login and Registration screens with local persistence |
@@ -280,7 +284,7 @@ Would create:
 | **Adaptive Navigation** | `NavigationRail` on wide screens, `NavigationBar` on mobile |
 | **Responsive UI** | Forms and content constrained/centered on desktop & web |
 | **Brand Seed Color** | Material 3 light + dark schemes from `ColorScheme.fromSeed` |
-| **Launcher Icon & Splash** | Optional icon set + native splash wired from a 1024px master |
+| **Launcher Icon & Splash** | Optional icon set + native splash generated from a 1024px master |
 | **Fastlane** | Optional deploy lanes per flavor for Play Store and TestFlight, with release signing |
 | **GitHub Actions** | Optional CI (analyze, test, build) and per-flavor store deploys |
 | **lefthook Git Hooks** | Optional pre-commit (format + analyze) and pre-push (test) |

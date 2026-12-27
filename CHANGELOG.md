@@ -30,6 +30,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `vgv flutter 3.47.5` migrates a project: it pins the version, changes only
     the dependencies that need it, regenerates the code, runs `dart fix` and
     analyzes. If the dependencies do not resolve, it undoes everything.
+- **Flutter 3.50 (Dart 3.14).** It moved Material out of the framework, to the
+  `material_ui` package: same names, different types, so an app and its
+  packages have to move together.
+  - New projects on 3.50 use `material_ui`, with the form and log packages
+    that match it; 3.47 and 3.44 keep Flutter's own Material.
+  - `vgv flutter 3.50.4` moves a vgv project's imports and packages, and
+    `vgv flutter 3.44.8` brings them back. Other projects keep their imports,
+    which still work, and get an explanation.
+  - `vgv gen` and `vgv screenshots capture` import what the project uses.
+- **The app icon and the splash screen are generated when creating the
+  project**, instead of printing the commands to do it.
+- **Adaptive Android icon**: your icon fills the whole shape, extended with the
+  color of its corner, instead of being shrunk inside a white circle.
+- **`launch.json`**: `vgv add flavors` adds the flavors it was missing, and
+  projects with macOS get an entry per flavor that works there (macOS has no
+  flavors: `--flavor` fails).
 - **`--platforms android,ios,web,windows,macos,linux`** (or `mobile`,
   `desktop`, `all`) to choose platforms without the wizard.
 - **Presets for every choice** in `vgv.yaml` / `~/.vgvrc`: `platforms`,
@@ -308,6 +324,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **New projects failed their own checks**: 13 analyzer infos and 53
   unformatted files, so the lefthook pre-commit hook blocked the first commit.
   They now start clean, and the hooks use FVM's SDK in pinned projects.
+- **The app icon lost the flavors' ribbons on iOS**, and dev/staging kept
+  Flutter's icon: the icon generator points every configuration at the same
+  set. The ribbons are drawn again after it, also on adaptive Android icons.
+- **`flutter test integration_test` hung on iOS with flavors**: the flavor
+  always imposed its own entry point, so the app opened instead of the test.
+  Targets outside `lib/` are now respected.
+- `vgv gen api` sent optional fields without a value as `null`, which many
+  servers reject. Only fields the spec declares nullable are sent that way.
 - The generated `HttpClient` ignored the flavor's base URL, and uncaught async
   errors were swallowed in silence.
 - The floating log button covered the options of bottom sheets.

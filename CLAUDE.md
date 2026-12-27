@@ -115,7 +115,7 @@ Flags: `--help/-h`, `--version/-v`, `--update/-u`, `--quick/-q`, `--name/-n`, `-
 - Herramientas externas opcionales (se **instruye**, no se auto-instalan): `fvm` (SDK pineado), `mason` (bricks propios), `python3`+Pillow (screenshots), `ruby`+bundler (fastlane), `lefthook`, `cocoapods`
 - Dev: `lints`, `test`
 - **UI interactiva**: `cli_controller.dart` usa `mason_logger` (`prompt`, `confirm`, `chooseOne`, `chooseAny` multi-select ◉/◯, `progress`). Los prompts requieren un TTY real (no se pueden verificar con stdout redirigido).
-- Tests en `test/` (27 archivos, 235 tests: project config, version checker, vgv config/presets, feature generator, model generator, api generator, flutter toolchain/FVM, add runner, dependency versions, cli controller exit codes, fastlane, polish generators, web database assets)
+- Tests en `test/` (30 archivos, 256 tests: project config, version checker, vgv config/presets, feature generator, model generator, api generator, flutter toolchain/FVM, add runner, dependency versions, cli controller exit codes, fastlane, polish generators, web database assets)
 - CI: `.github/workflows/auto-version-bump.yml` (bump automático de versión con `[skip ci]` para evitar loops)
 
 ---
@@ -273,7 +273,7 @@ Todas verificadas (`analyze` limpio, 49 tests; los proyectos generados pasan `fl
 
 **Proyecto generado (branding & plataforma, post-procesadores en `project_repository_impl` tras generar; `pubGet` extra si agregan deps):**
 - **Seed color** (`ThemeSeedGenerator`): prompt de hex → `theme.dart` usa `ColorScheme.fromSeed(Color(0xFF..))` light+dark.
-- **Icon set** (`IconSetGenerator`, `polish_generators.dart`): master 1024 → copia a `assets/icon/` + `flutter_launcher_icons.yaml` por plataforma + dev dep (instruye `dart run flutter_launcher_icons`).
+- **Icon set** (`IconSetGenerator`, `polish_generators.dart`): master 1024 → copia a `assets/icon/` + `flutter_launcher_icons.yaml` por plataforma + dev dep (desde #26 se genera al crear el proyecto).
 - **Splash** (`SplashGenerator`): `flutter_native_splash.yaml` (color seed + icono) + dev dep (instruye `:create`).
 - **Desktop window** (`DesktopWindowGenerator`): `window_manager` en `main.dart` (min size + título) para desktop.
 - **Adaptive navigation shell**: `application/app_shell.dart` (`NavigationRail` ancho / `NavigationBar` mobile por ancho) + `StatefulShellRoute.indexedStack` con branches home/settings; settings pasó de popup de Home a tab. go_router ^16.
@@ -370,7 +370,7 @@ Hueco que detectó el usuario: *"si tengo un proyecto Flutter y le falta X confi
 ### 21. Revisión general + fix Dart 3.13 (✅ HECHO, 2026-10-23)
 Revisión pedida por el usuario. El análisis y los tests estaban verdes, pero la **prueba real** encontró que **un proyecto recién generado no compilaba**: el usuario había subido a **Flutter 3.47.5 / Dart 3.13.4** (vía FVM, global) y freezed 3.2.5 emite `final` en los parámetros del constructor (`final List<X> items = const []`), lo que Dart 3.13 rechaza (`extraneous_modifier`) → `flutter build apk` fallaba.
 - **Pins según el SDK** (`dependency_versions.dart`): las tablas principales ahora apuntan a Dart 3.13 (freezed ^4.0.3, build_runner ^2.16.2, drift ^2.35.2, drift_dev ^2.35.1, go_router ^18.1.1, sqlite3 ^3.7.1, …) y `kLegacyDartVersionOverrides` devuelve el set viejo para Dart <3.13. `addDependencies` elige con `pinsForPubspec()`, que lee el `environment: sdk:` que acaba de escribir `flutter create` (= el Dart del toolchain real, sin plomería extra). No hay un set único que sirva para ambos: freezed 4 no resuelve en 3.12 y freezed 3 no compila en 3.13. Los overrides legacy deben ser **el set viejo completo** (incluidos `intl_utils ^2.8.14`, `json_serializable ^6.14.1`, `package_info_plus ^10.2.1`): el 1er E2E en 3.44.8 falló porque `intl_utils` 2.8.17 exige analyzer ≥13 y choca con freezed 3.
-- **flutter_form_builder queda en 10.x**: el 11 usa el paquete desacoplado `material_ui`, cuyo `InputDecoration` es otro tipo que el de Flutter → todos los `decoration:` dejan de compilar. go_router 18 también trae `material_ui` pero en 3.47 **sí** compila (verificado con APK).
+- **flutter_form_builder queda en 10.x** (con el Material de Flutter; con `material_ui` va la 11, ver #26): el 11 usa el paquete desacoplado `material_ui`, cuyo `InputDecoration` es otro tipo que el de Flutter → todos los `decoration:` dejan de compilar. go_router 18 también trae `material_ui` pero en 3.47 **sí** compila (verificado con APK).
 - ⚠️ build_runner: si se mata a mitad de un build, deja `.dart_tool/build/lock` y un caché del analyzer corrupto (`RangeError` en `summary2/reference.dart`) y **se cuelga** en el siguiente run. Arreglo: `rm -rf .dart_tool && flutter pub get`.
 - **FVM**: `pinSdk` fijaba siempre la versión **global**, aunque un `.fvmrc` en una carpeta padre hiciera que `fvm flutter create` usara otra → el proyecto quedaba con deps de un SDK y `.fvmrc` de otro. `currentFvmVersion()` ahora busca primero el `.fvmrc` más cercano hacia arriba (como FVM).
 - **CLI** (`vgv_cli.dart` + `cli_controller.dart`): `runWithFlags`/`runInteractiveMode` devuelven exit code (nombre/org inválidos, Flutter ausente o fallo de generación → 1; flag desconocido → 64 con una línea en vez del help entero). Sin TTY y sin `-n` → error claro (antes: `Bad state: No terminal attached` + help); `-n` sin TTY procede como `-q`. Los hints de validación usaban `_logger.detail` (nivel verbose → **nunca se veían**). `--dry-run` valida, respeta `--flavors`/`--no-git` y muestra bundle IDs. `vgv -h` lista todos los comandos; `vgv config --help` funciona.
@@ -422,7 +422,7 @@ Pedido del usuario: delegar un agente que pruebe, arregle y agregue features. Tr
 - `--platforms` (`PlatformSelection`) y presets para todas las opciones del asistente en `vgv.yaml` (reemplaza la limitación de #6): lo que esté en el archivo no se pregunta y `-q` lo incluye; `--no-fastlane`/`--no-ci` lo pisan. `VgvConfig.warnings` informa claves o valores inválidos.
 - `add flavors` ya **no** exige que el app id termine en el nombre de la carpeta (reemplaza la restricción de #20) y agrega solo los flavors que falten; avisa si Fastlane o `deploy.yml` quedaron desactualizados.
 - Los tests corren con `concurrency: 1` (`dart_test.yaml`): varios cambian `Directory.current`, que es de todo el proceso.
-- **Pendiente**: `launch.json` no se actualiza al sumar un flavor; en Android 8+ una app con ícono adaptativo propio no mostraría el banner del flavor (leído en el código, sin probar); `gen api` manda los campos nulos como `null`.
+- Los tres pendientes que quedaron acá (`launch.json`, ícono adaptativo, nulos en `gen api`) se resolvieron en #26.
 
 ### 25. Versión de Flutter + macOS (✅ HECHO, 2026-12-27)
 **Elegir y migrar la versión de Flutter** (pedido del usuario). Todo se apoya en FVM; sin FVM hay un solo SDK global y el CLI lo dice.
@@ -430,7 +430,7 @@ Pedido del usuario: delegar un agente que pruebe, arregle y agregue features. Tr
 - Crear: `--flutter`, `flutter:` en `vgv.yaml` (⚠️ sin comillas YAML lee `3.50` como `3.5` → warning) o la pregunta del asistente (solo con FVM). `ProjectConfig.flutterVersion` → `CliController._repositoryFor(version)` arma otro `ProjectRepository` con `FlutterToolchain(useFvm: true, version:)`. `flutter create` corre con `fvm spawn <v>` (`flutterUnpinned`); después manda el `.fvmrc`.
 - Migrar: `vgv flutter <v>` (`flutter_runner.dart`): exige git limpio (`--force` lo salta) → backup → `fvm use` → pubspec (`sdk_migration.dart`) → `pub get` (si falla, **restaura todo**) → workflows de `.github` → intl_utils/build_runner → base web → `dart fix` → format (solo si estaba formateado con el SDK viejo) → analyze.
 - `SdkMigration` cambia **lo mínimo**: en proyectos vgv (`lib/application/injector.dart`), los paquetes cuyo pin difiere entre los dos Dart; en ajenos, solo `freezed`. Respeta un major elegido por el usuario. El `sdk:` solo sube si subió algún paquete.
-- `kVerifiedFlutterLines` (`dependency_versions.dart`): líneas probadas con builds reales; actualizarla al verificar una nueva. **Flutter 3.50 (Dart 3.14) ya salió y NO está verificada.**
+- `kVerifiedFlutterLines` (`dependency_versions.dart`): líneas probadas con builds reales; actualizarla al verificar una nueva. Hoy: 3.50, 3.47 y 3.44 (ver #26 para 3.50).
 - `FvmGenerator.linkSdk()`: con `--fvm` el editor apuntaba a `.fvm/flutter_sdk`, que no existía hasta `fvm use`.
 
 **macOS** (encontrado al usar la app, no solo abrirla): el registro fallaba siempre (-34018: el llavero "data protection" exige perfil de aprovisionamiento) y ningún pedido HTTP salía (falta `com.apple.security.network.client`, que `flutter create` no pone).
@@ -439,9 +439,26 @@ Pedido del usuario: delegar un agente que pruebe, arregle y agregue features. Tr
 - Límite: sin equipo de firma (firma ad hoc), macOS vuelve a pedir permiso del llavero tras cada recompilación.
 - **Para probar apps de escritorio, un test de integración** (`flutter test integration_test -d macos`): computer-use en segundo plano no puede escribir `.` ni `@` en Flutter. Web: un navegador Chromium headless con perfil temporal por CDP sí corre el `SharedWorker` que el navegador integrado bloquea.
 
+### 26. Flutter 3.50 (`material_ui`) + pendientes de íconos y flavors (✅ HECHO, 2026-12-27)
+**Flutter 3.50 / Dart 3.14** sacó Material del framework: ahora es el paquete `material_ui` (y `cupertino_ui`). `package:flutter/material.dart` sigue andando pero está deprecado, y son **tipos distintos con el mismo nombre**: no se mezclan. App + `flutter_form_builder` 11 + `talker_flutter` 5.4 se mueven **juntos**.
+- `pinsForDart(major, minor, {materialUi})` + `kMaterialUiVersions` + `prefersMaterialUi` (Dart ≥3.14) / `supportsMaterialUi` (≥3.13). `core/utils/material_ui.dart` (`MaterialUi`) reescribe los imports en los dos sentidos. **Las plantillas siguen escritas con `package:flutter/material.dart`** y se reescriben al crear.
+- `vgv flutter`: proyectos vgv pasan a `material_ui` en ≥3.14, lo conservan al volver a 3.13 y lo pierden en <3.13. Proyectos ajenos: no se tocan sus imports.
+- ⚠️ `dart fix --apply` en 3.50 mueve los imports a `material_ui` pero deja los paquetes viejos → **no compila**. Por eso la reescritura es propia, y en proyectos ajenos `dart fix` corre sin `deprecated_member_use`/`missing_dependency`.
+- ⚠️ `flutter create` 3.50 **ya escribe** `material_ui` en el pubspec → `addDependencies` saca antes las líneas de los paquetes que va a agregar (clave repetida = pubspec inválido).
+
+**Íconos**: `flutter_launcher_icons` sin flavors pone `AppIcon` en **todas** las configs de iOS y pisa los sets → `FlavorIconGenerator.refresh()` corre siempre después. `IconSetGenerator` ahora pide ícono adaptativo (fondo = color de la esquina del master); los flavors copian el XML adaptativo con el banner como capa extra.
+
+**Entry point en iOS**: el xcconfig del flavor imponía `FLUTTER_TARGET` y `flutter test integration_test` quedaba colgado (abría la app en vez del test). Ahora el flavor manda **solo si el target está en `lib/`** (o no hay): así un archive de prod nunca lleva `main_dev` aunque `Generated.xcconfig` haya quedado de otra corrida. Se resuelve con operadores de xcconfig (`:dir:standardizepath:file:c99extidentifier` elige la variable `VGV_ENTRY_<carpeta>`). Solo para proyectos nuevos o flavors nuevos.
+
+**macOS no tiene flavors nativos**: `--flavor` falla ahí → `launch.json` (`core/utils/launch_config.dart`) trae una entrada `- macOS` por flavor, sin `--flavor`.
+
+**Aviso conocido en web (de Flutter, desde 3.44 al menos)**: al arrancar, la consola muestra una vez `RenderBox was not laid out`. El navegador da el foco a la vista antes del primer layout y Flutter ordena nodos sin tamaño (`_ViewState.didChangeViewFocus`). No afecta el uso; no lo tapamos.
+
+**Verificado**: test de integración (registro → logs → idioma → licencias) en iOS, Android y macOS con 3.50.4; en web, registro y recarga con Chromium headless; ida y vuelta 3.47.5 → 3.50.4 → 3.47.5 → 3.44.8 con tests en cada paso.
+
 ### Ideas / features futuras
 - Preguntar en interactivo por state management / arquitectura (ya soportado en enums).
-- Revisar los pins en cada Flutter estable nuevo: correr `vgv deps` y re-verificar con build real en **los dos** SDKs (ver #21). Cuando ya nadie use Dart <3.13, borrar `kLegacyDartVersionOverrides`.
+- Revisar los pins en cada Flutter estable nuevo: correr `vgv deps` y re-verificar con build real en **los tres** SDKs (ver #21 y #26). Cuando ya nadie use Dart <3.13, borrar `kLegacyDartVersionOverrides`.
 - Editor listando los frames directo del CDN (sin bajarlos).
 - Editor web: frame real en `feature_graphic` (único hueco de paridad con el motor que queda).
 
