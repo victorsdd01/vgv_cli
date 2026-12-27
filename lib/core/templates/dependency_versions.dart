@@ -19,7 +19,7 @@
 /// anything here.
 library;
 
-/// Runtime dependencies: package name -> caret constraint.
+/// Runtime dependencies: package name -> version constraint.
 const Map<String, String> kDependencyVersions = <String, String>{
   // State management (BLoC stack)
   'flutter_bloc': '^9.1.1',
@@ -36,8 +36,12 @@ const Map<String, String> kDependencyVersions = <String, String>{
   // Networking + logging
   'dio': '^5.11.1',
   'pretty_dio_logger': '^1.4.0',
-  'talker_dio_logger': '^5.1.20',
-  'talker_flutter': '^5.1.20',
+  // talker_flutter is held below 5.4 on purpose: since 5.4.0 TalkerScreen is
+  // built with the decoupled `material_ui`, whose AppBar does not find the
+  // app's MaterialLocalizations. It resolves, analyzes and builds fine; the
+  // log screen just shows an error at runtime. A caret would let it in.
+  'talker_dio_logger': '>=5.1.20 <5.4.0',
+  'talker_flutter': '>=5.1.20 <5.4.0',
   // Storage
   // `sqlite3` 3.x bundles the native library through Dart native assets, which
   // is why the old `sqlite3_flutter_libs` plugin is end-of-life.
@@ -69,6 +73,14 @@ const Map<String, String> kDevDependencyVersions = <String, String>{
   'drift_dev': '^2.35.1',
   'intl_utils': '^2.8.17',
 };
+
+/// [name] as a pubspec entry with its constraint in [pins]. Ranges are quoted:
+/// a plain YAML value cannot start with `>`.
+String pubspecEntry(Map<String, String> pins, String name) {
+  final constraint = pins[name];
+  if (constraint == null) return name;
+  return constraint.startsWith('^') ? '$name: $constraint' : '$name: "$constraint"';
+}
 
 /// Every pinned package, for `vgv deps`.
 Map<String, String> get kAllPinnedVersions => <String, String>{

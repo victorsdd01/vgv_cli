@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 import 'package:vgv_cli/core/templates/dependency_versions.dart';
+import 'package:yaml/yaml.dart';
 
 String pubspecWithSdk(String constraint) => '''
 name: demo
@@ -54,5 +55,19 @@ dependencies:
     test('a newer major is never treated as legacy', () {
       expect(pinsForDart(4, 0)['freezed'], startsWith('^4.'));
     });
+  });
+
+  test('ranges are quoted so the pubspec is valid YAML', () {
+    for (final name in kAllPinnedVersions.keys) {
+      final entry = loadYaml(pubspecEntry(kAllPinnedVersions, name)) as YamlMap;
+      expect(entry[name], kAllPinnedVersions[name], reason: name);
+    }
+  });
+
+  test('talker stays below the material_ui rewrite', () {
+    // 5.4.0 passes analyze and builds, but its screen fails at runtime.
+    for (final name in <String>['talker_flutter', 'talker_dio_logger']) {
+      expect(kDependencyVersions[name], endsWith('<5.4.0'));
+    }
   });
 }

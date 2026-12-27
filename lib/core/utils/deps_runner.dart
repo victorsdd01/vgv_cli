@@ -42,9 +42,10 @@ class DepsRunner {
         unreachable++;
         continue;
       }
-      final current = entry.value.replaceAll('^', '');
+      // The lower bound: `^5.1.20` or, for a package held back, `>=5.1.20 <5.4.0`.
+      final current = RegExp(r'\d[^\s]*').firstMatch(entry.value)![0]!;
       if (_isNewer(latest, current)) {
-        outdated.add(_Outdated(entry.key, current, latest));
+        outdated.add(_Outdated(entry.key, entry.value.replaceAll('^', ''), latest));
       }
     }
     progress.complete('Checked ${pinned.length} package(s)');

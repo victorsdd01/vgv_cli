@@ -1495,7 +1495,7 @@ class HomePage extends TStateless<AuthBloc> {
               ),
               const SizedBox(height: 48),
               Text(
-                '${translation.welcomeBack}!',
+                translation.welcomeBack,
                 style: theme.textTheme.titleLarge,
               ),
             ],
@@ -2954,10 +2954,14 @@ class _TalkerOverlayState extends State<_TalkerOverlay> {
   @override
   Widget build(BuildContext context) {
     final MediaQueryData mq = MediaQuery.of(context);
-    // Default: bottom-left, above the app shell's NavigationBar (80dp) so it
-    // never covers a tab; the right side stays free for page FABs.
+    // Default: right edge, above the app shell's NavigationBar (80dp) and the
+    // spot of a page FAB. On the left it covers the start of list rows, which
+    // is where bottom sheets put their options.
     final Offset position = _position ??
-        Offset(16, mq.size.height - mq.padding.bottom - _buttonSize - 96);
+        Offset(
+          mq.size.width - mq.padding.right - _buttonSize - 16,
+          mq.size.height - mq.padding.bottom - _buttonSize - 168,
+        );
 
     return Stack(
       children: <Widget>[
@@ -3919,6 +3923,25 @@ void main() {
 }
 ''';
 
+  static const String _test_core_services_talker_screen_test_dart = r'''import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:talker_flutter/talker_flutter.dart';
+
+void main() {
+  // Opened by the floating debug button. Guards against dependency updates that
+  // analyze and build fine but break the screen at runtime.
+  testWidgets('the log screen renders inside the app theme', (WidgetTester tester) async {
+    final Talker talker = Talker()..info('hello from a test');
+
+    await tester.pumpWidget(MaterialApp(home: TalkerScreen(talker: talker)));
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('hello from a test'), findsWidgets);
+  });
+}
+''';
+
   static Map<String, String> get templates => {
     'core/database/app_database.dart': _core_database_app_database_dart,
     'core/database/connection/connection.dart': _core_database_connection_connection_dart,
@@ -4002,6 +4025,7 @@ void main() {
   static Map<String, String> get testTemplates => {
     'features/auth/data/repositories/auth_repository_impl_test.dart':
         _test_features_auth_data_repositories_auth_repository_impl_test_dart,
+    'core/services/talker_screen_test.dart': _test_core_services_talker_screen_test_dart,
   };
 
   static Map<String, String> getProcessedTestTemplates(String projectName) {

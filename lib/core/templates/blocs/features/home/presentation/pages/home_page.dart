@@ -150,7 +150,7 @@ class HomePage extends TStateless<AuthBloc> {
               ),
               const SizedBox(height: 48),
               Text(
-                '${translation.welcomeBack}!',
+                translation.welcomeBack,
                 style: theme.textTheme.titleLarge,
               ),
             ],

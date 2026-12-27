@@ -27,14 +27,6 @@ abstract class FileSystemDataSource {
   Future<void> configureFlavors(ProjectConfig config);
 }
 
-/// Renders a `name: <constraint>` pubspec entry from the canonical version
-/// table, so the pinned versions live in exactly one place
-/// (`core/templates/dependency_versions.dart`) and `vgv deps` can audit them.
-String _pinnedFrom(Map<String, String> pins, String name) {
-  final constraint = pins[name];
-  return constraint == null ? name : '$name: $constraint';
-}
-
 /// Implementation of FileSystemDataSource
 class FileSystemDataSourceImpl implements FileSystemDataSource {
 
@@ -53,7 +45,7 @@ class FileSystemDataSourceImpl implements FileSystemDataSource {
     // `flutter create` wrote the toolchain's Dart SDK into `environment:`;
     // the pins have to match it (see `pinsForPubspec`).
     final pins = pinsForPubspec(pubspecContent);
-    String pinned(String name) => _pinnedFrom(pins, name);
+    String pinned(String name) => pubspecEntry(pins, name);
     
     // Build dependencies list
     final dependencies = <String>[];
