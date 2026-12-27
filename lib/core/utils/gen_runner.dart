@@ -10,6 +10,7 @@ import 'brick_runner.dart';
 import 'dart_names.dart';
 import 'feature_generator.dart';
 import 'flutter_toolchain.dart';
+import 'material_ui.dart';
 import 'model_generator.dart';
 import 'recase.dart';
 
@@ -62,9 +63,10 @@ class GenRunner {
       }
       return false;
     }
+    final materialUi = MaterialUi.usedBy('.');
     for (final entry in files.entries) {
-      (File(entry.key)..parent.createSync(recursive: true))
-          .writeAsStringSync(entry.value);
+      (File(entry.key)..parent.createSync(recursive: true)).writeAsStringSync(
+          materialUi ? MaterialUi.toPackageSource(entry.value) : entry.value);
     }
     return true;
   }

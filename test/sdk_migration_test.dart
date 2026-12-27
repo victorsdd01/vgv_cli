@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 import 'package:vgv_cli/core/templates/dependency_versions.dart';
+import 'package:vgv_cli/core/utils/material_ui.dart';
 import 'package:vgv_cli/core/utils/sdk_migration.dart';
 import 'package:yaml/yaml.dart';
 
@@ -41,9 +42,51 @@ void main() {
 
   test('changes nothing when both SDKs use the same versions', () {
     final pubspec = _pubspec(_modern, sdk: '^3.13.4');
-    final plan = _plan(pubspec, '3.13.4', '3.14.4', flutter: '3.50.4');
+    final plan = _plan(pubspec, '3.13.4', '3.13.7', flutter: '3.47.9');
     expect(plan.pubspec, pubspec);
     expect(plan.changes, isEmpty);
+    expect(plan.materialUi, isNull);
+  });
+
+  group('Material as a package (Flutter 3.50)', () {
+    final original = _pubspec(_modern, sdk: '^3.13.4');
+
+    test('a vgv project moves with the packages that draw with it', () {
+      final up = _plan(original, '3.13.4', '3.14.4', flutter: '3.50.4');
+      expect(up.materialUi, isTrue);
+      final deps = (loadYaml(up.pubspec) as YamlMap)['dependencies'] as YamlMap;
+      expect(deps['material_ui'], kMaterialUiVersions['material_ui']);
+      expect(deps['talker_flutter'], kMaterialUiVersions['talker_flutter']);
+      expect(deps['cupertino_ui'], isNull);
+      expect(up.pubspec, contains('  sdk: ^3.14.4'));
+
+      // 3.47 can build it, so there is no need to undo it...
+      final down = _plan(up.pubspec, '3.14.4', '3.13.4');
+      expect(down.materialUi, isNull);
+      expect(MaterialUi.usedIn(down.pubspec), isTrue);
+      expect(down.pubspec, contains(pubspecEntry(kMaterialUiVersions, 'talker_flutter')));
+
+      // ...3.44 cannot.
+      final back = _plan(up.pubspec, '3.14.4', '3.12.2', flutter: '3.44.8');
+      expect(back.materialUi, isFalse);
+      expect(back.pubspec, _pubspec(_legacy));
+    });
+
+    test('takes Cupertino along when the code uses it', () {
+      final plan = SdkMigration.plan(original,
+          fromDart: '3.13.4',
+          toDart: '3.14.4',
+          toFlutter: '3.50.4',
+          vgvProject: true,
+          usesCupertino: true);
+      expect(plan.pubspec, contains(pubspecEntry(kMaterialUiVersions, 'cupertino_ui')));
+    });
+
+    test('another project keeps its Material', () {
+      final plan = _plan(original, '3.13.4', '3.14.4', vgv: false, flutter: '3.50.4');
+      expect(plan.pubspec, original);
+      expect(plan.materialUi, isNull);
+    });
   });
 
   test("another project only gets what it cannot do without", () {

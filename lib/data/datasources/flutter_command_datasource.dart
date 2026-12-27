@@ -30,6 +30,9 @@ abstract class FlutterCommandDataSource {
   /// Returns true if code generation (build_runner) succeeded.
   Future<bool> runBuildRunner(String projectName);
 
+  /// Runs `dart run <args>` in the project. Returns whether it succeeded.
+  Future<bool> dartRun(String projectName, List<String> args);
+
   /// Runs `dart format` over the project's own code (best-effort).
   Future<void> formatCode(String projectName);
 
@@ -174,28 +177,9 @@ class FlutterCommandDataSourceImpl implements FlutterCommandDataSource {
         workingDirectory: projectName,
         runInShell: true,
       );
-      await _fixAppLocalizationsImport(projectName);
       return result.exitCode == 0;
     } catch (_) {
       return false;
-    }
-  }
-
-  Future<void> _fixAppLocalizationsImport(String projectName) async {
-    try {
-      final appLocalizationsFile = File(p.join(projectName, 'lib', 'application', 'generated', 'l10n', 'app_localizations.dart'));
-      if (appLocalizationsFile.existsSync()) {
-        String content = appLocalizationsFile.readAsStringSync();
-
-        content = content.replaceFirst(
-          "import 'package:flutter_gen/gen_l10n/app_localizations.dart';",
-          "import '../l10n.dart';"
-        );
-
-        appLocalizationsFile.writeAsStringSync(content);
-      }
-    } catch (_) {
-      // Silent: runs during spinner animation
     }
   }
 
@@ -242,11 +226,15 @@ class FlutterCommandDataSourceImpl implements FlutterCommandDataSource {
   }
 
   @override
-  Future<bool> runBuildRunner(String projectName) async {
+  Future<bool> runBuildRunner(String projectName) =>
+      dartRun(projectName, <String>['build_runner', 'build', '-d']);
+
+  @override
+  Future<bool> dartRun(String projectName, List<String> args) async {
     try {
       final result = await Process.run(
         _toolchain.dartExecutable,
-        _toolchain.dart(<String>['run', 'build_runner', 'build', '-d']),
+        _toolchain.dart(<String>['run', ...args]),
         workingDirectory: projectName,
         runInShell: true,
       );

@@ -67,9 +67,9 @@ void main() {
   });
 
   test('recommends the newest release of a verified line', () async {
-    expect((await _versions().recommended())!.version, '3.47.10');
-    expect(FlutterVersions.isVerified('3.50.4'), isFalse);
+    expect((await _versions().recommended())!.version, '3.50.4');
+    expect(FlutterVersions.isVerified('3.47.10'), isTrue);
     expect(FlutterVersions.isVerified('3.4.0'), isFalse);
-    expect(kVerifiedFlutterLines.first, '3.47');
+    expect(kVerifiedFlutterLines.first, '3.50');
   });
 }

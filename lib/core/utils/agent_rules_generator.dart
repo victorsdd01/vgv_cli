@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:path/path.dart' as path;
 import '../../domain/entities/project_config.dart';
+import 'material_ui.dart';
 
 /// Writes an AI-agent rules file (same content, per-agent filename) capturing
 /// the project's conventions so any agent follows the vgv_cli pattern.
@@ -68,7 +69,11 @@ class ProfileView extends TStateless<ProfileBloc> {
 - **Model** (`data/models/`): `@freezed` with `@JsonKey`, owning
   `fromJson`/`toJson` **and** `fromEntity`/`toEntity`.
 
-## Internationalization
+${MaterialUi.usedBy(config.projectName) ? '''## Material
+- Import `package:material_ui/material_ui.dart`, never
+  `package:flutter/material.dart`: they are different types and do not mix.
+
+''' : ''}## Internationalization
 - Use **intl_utils**: never hardcode user-facing strings. Access via
   `S.of(context)` (the `translation` param in `bodyWidget`). Add keys to the
   `.arb` files and run codegen.

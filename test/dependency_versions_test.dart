@@ -52,8 +52,20 @@ dependencies:
       expect(pinsForPubspec(pubspec), kAllPinnedVersions);
     });
 
+    test('Dart 3.14+ draws with material_ui, older SDKs with Flutter', () {
+      final pins = pinsForPubspec(pubspecWithSdk('^3.14.4'));
+      for (final entry in kMaterialUiVersions.entries) {
+        expect(pins[entry.key], entry.value, reason: entry.key);
+      }
+      expect(pins['freezed'], kDevDependencyVersions['freezed']);
+      for (final sdk in <String>['^3.13.4', '^3.12.2']) {
+        expect(pinsForPubspec(pubspecWithSdk(sdk)), isNot(contains('material_ui')));
+      }
+    });
+
     test('a newer major is never treated as legacy', () {
       expect(pinsForDart(4, 0)['freezed'], startsWith('^4.'));
+      expect(pinsForDart(4, 0), contains('material_ui'));
     });
   });
 
@@ -64,7 +76,7 @@ dependencies:
     }
   });
 
-  test('talker stays below the material_ui rewrite', () {
+  test('talker stays below the material_ui rewrite where Flutter draws', () {
     // 5.4.0 passes analyze and builds, but its screen fails at runtime.
     for (final name in <String>['talker_flutter', 'talker_dio_logger']) {
       expect(kDependencyVersions[name], endsWith('<5.4.0'));

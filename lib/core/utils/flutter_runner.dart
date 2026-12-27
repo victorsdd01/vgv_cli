@@ -7,6 +7,7 @@ import '../templates/dependency_versions.dart';
 import 'flutter_toolchain.dart';
 import 'flutter_versions.dart';
 import 'fvm_generator.dart';
+import 'material_ui.dart';
 import 'sdk_migration.dart';
 import 'version_checker.dart';
 import 'web_database_assets.dart';
@@ -177,6 +178,7 @@ class FlutterRunner {
             toDart: toDart,
             toFlutter: target.version,
             vgvProject: vgvProject,
+            usesCupertino: MaterialUi.usesCupertino('.'),
           );
     final workflows = _pinnedWorkflows(current.version);
     final installed = await _versions.isInstalled(target.version);
@@ -281,6 +283,13 @@ class FlutterRunner {
           _setWorkflowVersion(file.readAsStringSync(), current.version, target.version));
     }
 
+    final materialUi = plan.materialUi;
+    if (materialUi != null) {
+      final files = const MaterialUi().rewrite('.', toPackage: materialUi);
+      _logger.info('${green.wrap('✓')} ${materialUi ? 'Moved to material_ui' : 'Back to Flutter\'s own Material'} '
+          '${styleDim.wrap('($files files)')}');
+    }
+
     final problems = <String>[];
     Future<void> step(String label, List<String> dart, String manual) async {
       final progress = _logger.progress(label);
@@ -314,8 +323,29 @@ class FlutterRunner {
         problems.add(WebDatabaseAssets.manualStep);
       }
     }
-    if (fix) {
+    // `dart fix` would move the code of any project to material_ui, but not the
+    // packages it draws with. It builds and then fails when a screen opens, so
+    // in a project vgv does not know that is up to its owner.
+    final keepsMaterial = !vgvProject &&
+        !MaterialUi.usedIn(plan.pubspec) &&
+        toDart != null &&
+        _deprecatesMaterial(toDart);
+    if (fix && !keepsMaterial) {
       await step('Applying dart fix', <String>['fix', '--apply'], 'dart fix --apply');
+    } else if (fix) {
+      final dryRun = await _run(toolchain.dartExecutable,
+          toolchain.dart(<String>['fix', '--dry-run']));
+      final codes = RegExp(r'^\s+([a-z0-9_]+) - \d+ fix(?:es)?', multiLine: true)
+          .allMatches('${dryRun.stdout}')
+          .map((m) => m[1]!)
+          .toSet()
+        ..removeAll(<String>{'deprecated_member_use', 'missing_dependency'});
+      if (codes.isNotEmpty) {
+        await step(
+            'Applying dart fix',
+            <String>['fix', '--apply', for (final code in codes) '--code=$code'],
+            'dart fix --apply --code=${codes.join(' --code=')}');
+      }
     }
     if (formatted) {
       await _run(toolchain.dartExecutable,
@@ -349,6 +379,14 @@ class FlutterRunner {
       for (final problem in problems) {
         _logger.info('    - $problem');
       }
+    }
+    if (keepsMaterial) {
+      _logger
+        ..info('')
+        ..info('  Flutter ${target.version} deprecates package:flutter/material.dart in favor of')
+        ..info('  the material_ui package. Your project keeps working as it is. To move it,')
+        ..info('  first check that the UI packages you use support material_ui, then run')
+        ..info('  ${lightCyan.wrap('${toolchain.hintPrefix}dart fix --apply')}');
     }
     _logger
       ..info('')
@@ -390,6 +428,11 @@ class FlutterRunner {
     } catch (_) {
       return null;
     }
+  }
+
+  static bool _deprecatesMaterial(String dart) {
+    final parts = dart.split('.').map(int.tryParse).toList();
+    return prefersMaterialUi(parts.first ?? 0, parts.length > 1 ? parts[1] ?? 0 : 0);
   }
 
   static List<String> _codeDirs() => <String>['lib', 'test', 'tool']

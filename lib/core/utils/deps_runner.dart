@@ -22,7 +22,7 @@ class DepsRunner {
       return 0;
     }
 
-    final pinned = kAllPinnedVersions;
+    final pinned = pinsForDart(3, 14); // the newest set
     _logger
       ..info('')
       ..info(styleBold.wrap(lightCyan.wrap('  📦 Pinned dependency versions'))!)

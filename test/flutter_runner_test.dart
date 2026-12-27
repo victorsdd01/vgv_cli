@@ -33,6 +33,7 @@ class _Tools {
   /// Commands that fail, by the text they contain.
   final Set<String> failing = <String>{};
   String gitStatus = '';
+  String fixes = '';
   bool fvm = true;
 
   Future<ProcessResult> run(String executable, List<String> args) async {
@@ -47,8 +48,9 @@ class _Tools {
     }
     if (call == 'fvm api list') {
       return ProcessResult(0, 0,
-          '{"versions": [{"name": "3.44.8", "isSetup": true}, {"name": "3.47.5", "isSetup": true}]}', '');
+          '{"versions": [{"name": "3.44.8", "isSetup": true}, {"name": "3.47.5", "isSetup": true}, {"name": "3.50.4", "isSetup": true}]}', '');
     }
+    if (call.contains('fix --dry-run')) return ProcessResult(0, 0, fixes, '');
     if (call.startsWith('git status')) return ProcessResult(0, 0, gitStatus, '');
     if (call.startsWith('fvm use')) Directory('.fvm').createSync();
     return ProcessResult(0, 0, '', '');
@@ -137,6 +139,35 @@ void main() {
     tools.failing.add('--set-exit-if-changed');
     expect(await run(<String>['3.47.5', '--no-fix']), 0);
     expect(tools.calls, isNot(contains('fvm dart format lib')));
+    expect(tools.calls, isNot(contains('fvm dart fix --apply')));
+  });
+
+  test('3.50 moves the code of a vgv project to material_ui', () async {
+    final page = File(p.join(dir.path, 'lib', 'page.dart'))
+      ..writeAsStringSync("import 'package:flutter/material.dart';\n");
+    File(p.join(dir.path, 'lib', 'application', 'injector.dart'))
+        .createSync(recursive: true);
+    expect(await run(<String>['3.50.4']), 0);
+    expect(page.readAsStringSync(), contains('package:material_ui/material_ui.dart'));
+    expect(read('pubspec.yaml'), contains('  material_ui: ^'));
+  });
+
+  test('3.50 leaves the Material of another project alone', () async {
+    final page = File(p.join(dir.path, 'lib', 'page.dart'))
+      ..writeAsStringSync("import 'package:flutter/material.dart';\n");
+    tools.fixes = '''
+lib/page.dart
+  deprecated_member_use - 1 fix
+  unused_import - 2 fixes
+
+pubspec.yaml
+  missing_dependency - 1 fix
+''';
+    expect(await run(<String>['3.50.4']), 0);
+    expect(page.readAsStringSync(), contains('package:flutter/material.dart'));
+    expect(read('pubspec.yaml'), isNot(contains('material_ui')));
+    // Only the fixes that do not move it.
+    expect(tools.calls, contains('fvm dart fix --apply --code=unused_import'));
     expect(tools.calls, isNot(contains('fvm dart fix --apply')));
   });
 

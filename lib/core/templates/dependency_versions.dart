@@ -12,8 +12,9 @@
 ///     `analyzer` — and therefore `build_runner`/`drift_dev` — can be, and
 ///   * some releases resolve and analyze fine but fail at compile time.
 ///
-/// The main tables target the current stable SDK (Flutter 3.47 / Dart 3.13).
-/// Older SDKs get [kLegacyDartVersionOverrides] on top — see [pinsForDart].
+/// The main tables target Flutter 3.47 / Dart 3.13. Older SDKs get
+/// [kLegacyDartVersionOverrides] on top, and newer ones
+/// [kMaterialUiVersions] — see [pinsForDart].
 /// `vgv deps` lists what is behind; verify a bump with a real project build
 /// (`flutter pub get` + `build_runner` + `flutter build apk`) before changing
 /// anything here.
@@ -21,7 +22,7 @@ library;
 
 /// Flutter release lines these versions were verified on with real builds,
 /// newest first. `vgv flutter` recommends the newest release of the first one.
-const List<String> kVerifiedFlutterLines = <String>['3.47', '3.44'];
+const List<String> kVerifiedFlutterLines = <String>['3.50', '3.47', '3.44'];
 
 /// Runtime dependencies: package name -> version constraint.
 const Map<String, String> kDependencyVersions = <String, String>{
@@ -44,6 +45,7 @@ const Map<String, String> kDependencyVersions = <String, String>{
   // built with the decoupled `material_ui`, whose AppBar does not find the
   // app's MaterialLocalizations. It resolves, analyzes and builds fine; the
   // log screen just shows an error at runtime. A caret would let it in.
+  // From Flutter 3.50 on, kMaterialUiVersions replaces it.
   'talker_dio_logger': '>=5.1.20 <5.4.0',
   'talker_flutter': '>=5.1.20 <5.4.0',
   // Storage
@@ -58,6 +60,7 @@ const Map<String, String> kDependencyVersions = <String, String>{
   // flutter_form_builder is held at 10.x on purpose: 11.x builds its fields on
   // the decoupled `material_ui` package, whose `InputDecoration` is a
   // different type from Flutter's — every `decoration:` stops compiling.
+  // From Flutter 3.50 on, kMaterialUiVersions replaces it.
   'flutter_form_builder': '^10.3.0',
   'form_builder_validators': '^11.3.0',
   // Misc
@@ -113,15 +116,37 @@ const Map<String, String> kLegacyDartVersionOverrides = <String, String>{
   'package_info_plus': '^10.2.1',
 };
 
+/// Pins for projects drawn with `material_ui` instead of Flutter's own
+/// Material, on top of the main tables: the packages that draw with it, which
+/// only work together (see `MaterialUi`).
+const Map<String, String> kMaterialUiVersions = <String, String>{
+  'material_ui': '^1.14.0',
+  'cupertino_ui': '^1.1.8',
+  'flutter_form_builder': '^11.0.0',
+  'talker_dio_logger': '^5.4.4',
+  'talker_flutter': '^5.4.4',
+};
+
+bool _atLeast(int major, int minor, int wantedMinor) =>
+    major > 3 || (major == 3 && minor >= wantedMinor);
+
+/// Whether new projects use `material_ui`: Flutter 3.50 (Dart 3.14) deprecated
+/// its own Material.
+bool prefersMaterialUi(int major, int minor) => _atLeast(major, minor, 14);
+
+/// Whether `material_ui` works at all: it needs Flutter 3.47 (Dart 3.13).
+bool supportsMaterialUi(int major, int minor) => _atLeast(major, minor, 13);
+
 /// The pins to write for a project whose Dart SDK lower bound is
 /// [major].[minor] (as `flutter create` writes it in `environment: sdk:`).
-Map<String, String> pinsForDart(int major, int minor) {
-  final legacy = major < 3 || (major == 3 && minor < 13);
-  return <String, String>{
-    ...kAllPinnedVersions,
-    if (legacy) ...kLegacyDartVersionOverrides,
-  };
-}
+/// [materialUi] says which Material it uses, by default the one new projects
+/// get with that SDK.
+Map<String, String> pinsForDart(int major, int minor, {bool? materialUi}) =>
+    <String, String>{
+      ...kAllPinnedVersions,
+      if (!_atLeast(major, minor, 13)) ...kLegacyDartVersionOverrides,
+      if (materialUi ?? prefersMaterialUi(major, minor)) ...kMaterialUiVersions,
+    };
 
 /// Reads the Dart SDK lower bound from a pubspec's `environment: sdk:` line
 /// (`^3.13.4`, `>=3.12.0 <4.0.0`, …) and returns the matching pins. Falls back

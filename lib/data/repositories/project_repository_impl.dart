@@ -4,8 +4,10 @@ import '../../core/utils/agent_rules_generator.dart';
 import '../../core/utils/analysis_options_generator.dart';
 import '../../core/utils/ci_generator.dart';
 import '../../core/utils/fastlane_generator.dart';
+import '../../core/utils/flavor_icon_generator.dart';
 import '../../core/utils/lefthook_generator.dart';
 import '../../core/utils/macos_entitlements.dart';
+import '../../core/utils/material_ui.dart';
 import '../../core/utils/polish_generators.dart';
 import '../../core/utils/theme_seed_generator.dart';
 import '../../core/utils/web_database_assets.dart';
@@ -124,6 +126,11 @@ class ProjectRepositoryImpl implements ProjectRepository {
       true
     );
 
+    // The templates are written for Flutter's own Material.
+    if (MaterialUi.usedBy(config.projectName)) {
+      const MaterialUi().rewrite(config.projectName, toPackage: true);
+    }
+
     // IMPORTANTE: Primero instalar dependencias antes de generar código
     final pubError =
         await _flutterCommandDataSource.cleanBuildCache(config.projectName);
@@ -191,17 +198,27 @@ class ProjectRepositoryImpl implements ProjectRepository {
     await const DesktopWindowGenerator().generate(config);
 
     // These add pubspec dependencies after the initial `pub get`, so resolve
-    // them now and surface the one-time generator commands the user must run.
+    // them now and generate what they configure.
     if (config.iconMasterPath != null ||
         config.includeSplash ||
         config.desktopWindow) {
       await _flutterCommandDataSource.pubGet(config.projectName);
     }
     if (config.iconMasterPath != null) {
-      warnings.add('Generate launcher icons: dart run flutter_launcher_icons');
+      if (await _flutterCommandDataSource
+          .dartRun(config.projectName, <String>['flutter_launcher_icons'])) {
+        await const FlavorIconGenerator().refresh(
+            projectName: config.projectName, flavors: config.flavors);
+      } else {
+        warnings.add('The launcher icons could not be generated. Run: '
+            'vgv add icons --from assets/icon/app_icon.png --force');
+      }
     }
-    if (config.includeSplash) {
-      warnings.add('Generate splash screen: dart run flutter_native_splash:create');
+    if (config.includeSplash &&
+        !await _flutterCommandDataSource.dartRun(
+            config.projectName, <String>['flutter_native_splash:create'])) {
+      warnings.add('The splash screen could not be generated. Run: '
+          '${_toolchain.hintPrefix}dart run flutter_native_splash:create');
     }
 
     // Last code step: the templates are not laid out for the project's own

@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import '../templates/screenshot_script.dart';
 import 'flutter_toolchain.dart';
 import 'frames_extractor.dart';
+import 'material_ui.dart';
 import 'screenshot_web.dart';
 
 /// Runs `vgv screenshots`: frames raw app screenshots into store-ready
@@ -131,7 +132,9 @@ class ScreenshotRunner {
         return 1;
       }
       (file..parent.createSync(recursive: true))
-          .writeAsStringSync(_captureHarness());
+          .writeAsStringSync(MaterialUi.usedBy('.')
+              ? MaterialUi.toPackageSource(_captureHarness())
+              : _captureHarness());
       _logger
         ..info('')
         ..info(green.wrap('  Scaffolded $harnessPath')!)
