@@ -104,6 +104,8 @@ import '../utils/secure_storage_utils.dart';
 import 'package:pretty_dio_logger/pretty_dio_logger.dart';
 import 'package:talker_dio_logger/talker_dio_logger.dart';
 
+// The HTTP verbs keep their wire spelling on purpose.
+// ignore: constant_identifier_names
 enum RequestType { GET, POST, PUT, DELETE, PATCH }
 
 class RefreshTokenAuthException implements Exception {
@@ -418,7 +420,7 @@ class _PendingRequest {
 ''';
   static const String _core_enums_server_status_dart = r'''enum ServerStatus {
   none,
-  conection_refused,
+  connectionRefused,
   available,
   unavailable;
 }
@@ -511,11 +513,11 @@ class ToastUtil {
 import 'package:flutter/material.dart';
 import '../../application/generated/l10n.dart';
 
-abstract class TStateless<Bloc extends BlocBase<dynamic>?>
+abstract class TStateless<B extends BlocBase<dynamic>?>
     extends StatelessWidget {
   const TStateless({super.key});
 
-  Bloc get bloc;
+  B get bloc;
 
   Widget bodyWidget(
     BuildContext context,
@@ -537,13 +539,13 @@ import '../../application/generated/l10n.dart';
 
 abstract class TStateful<
   T extends StatefulWidget,
-  Bloc extends BlocBase<dynamic>?
+  B extends BlocBase<dynamic>?
 > extends State<T> with AutomaticKeepAliveClientMixin {
   
   @override
   bool get wantKeepAlive => false;
 
-  Bloc get bloc;
+  B get bloc;
 
   Widget bodyWidget(
     BuildContext context,
@@ -1287,11 +1289,11 @@ part 'home_event.dart';
 part 'home_state.dart';
 
 class HomeBloc extends HydratedBloc<HomeEvent, HomeState> {
-  final HomeUseCases _homeUseCases;
+  final HomeUseCases _useCases;
 
   HomeBloc({
     required HomeUseCases homeUseCases,
-  }) : _homeUseCases = homeUseCases,
+  }) : _useCases = homeUseCases,
        super(const HomeState()) {
     on<_Initialized>(_onInitialized);
     on<_ResetSuccessAndErrorStatus>(_onResetSuccessAndErrorStatus);
@@ -1316,7 +1318,7 @@ class HomeBloc extends HydratedBloc<HomeEvent, HomeState> {
       failure: null,
     ));
     
-    final Either<Failure, List<HomeEntity>> result = await _homeUseCases.fetchData();
+    final Either<Failure, List<HomeEntity>> result = await _useCases.fetchData();
     
     result.fold(
       (Failure failure) {
@@ -1526,16 +1528,16 @@ abstract interface class AuthLocalDataSource {
 }
 
 class AuthLocalDataSourceImpl implements AuthLocalDataSource {
-  final AppDatabase _database;
+  final AppDatabase _appDatabase;
 
   AuthLocalDataSourceImpl({
     required AppDatabase database,
-  }) : _database = database;
+  }) : _appDatabase = database;
 
   @override
   Future<Either<Failure, UserModel?>> getUserByEmail(String email) async {
     try {
-      final User? user = await _database.getUserByEmail(email);
+      final User? user = await _appDatabase.getUserByEmail(email);
       if (user == null) {
         return const Right<Failure, UserModel?>(null);
       }
@@ -1555,9 +1557,9 @@ class AuthLocalDataSourceImpl implements AuthLocalDataSource {
   @override
   Future<Either<Failure, void>> saveUser(UserModel user) async {
     try {
-      final User? existingUser = await _database.getUserByEmail(user.email);
+      final User? existingUser = await _appDatabase.getUserByEmail(user.email);
       if (existingUser != null) {
-        await _database.updateUser(
+        await _appDatabase.updateUser(
           User(
             id: existingUser.id,
             email: user.email,
@@ -1567,7 +1569,7 @@ class AuthLocalDataSourceImpl implements AuthLocalDataSource {
           ),
         );
       } else {
-        await _database.insertUser(
+        await _appDatabase.insertUser(
           UsersCompanion(
             email: Value<String>(user.email),
             name: Value<String?>(user.name),
@@ -1584,7 +1586,7 @@ class AuthLocalDataSourceImpl implements AuthLocalDataSource {
   @override
   Future<Either<Failure, void>> deleteUser(String userId) async {
     try {
-      await _database.deleteUser(int.parse(userId));
+      await _appDatabase.deleteUser(int.parse(userId));
       return const Right<Failure, void>(null);
     } catch (e) {
       return Left<Failure, void>(CacheFailure(message: 'Failed to delete user: $e'));
@@ -1594,7 +1596,7 @@ class AuthLocalDataSourceImpl implements AuthLocalDataSource {
   @override
   Future<Either<Failure, List<UserModel>>> getAllUsers() async {
     try {
-      final List<User> users = await _database.getAllUsers();
+      final List<User> users = await _appDatabase.getAllUsers();
       final List<UserModel> models = users.map((User user) => UserModel(
         id: user.id.toString(),
         email: user.email,
@@ -1611,7 +1613,7 @@ class AuthLocalDataSourceImpl implements AuthLocalDataSource {
   @override
   Future<Either<Failure, void>> clearUsers() async {
     try {
-      await _database.clearUsers();
+      await _appDatabase.clearUsers();
       return const Right<Failure, void>(null);
     } catch (e) {
       return Left<Failure, void>(CacheFailure(message: 'Failed to clear users: $e'));
@@ -1903,11 +1905,11 @@ part 'auth_event.dart';
 part 'auth_state.dart';
 
 class AuthBloc extends HydratedBloc<AuthEvent, AuthState> {
-  final AuthUseCases _authUseCases;
+  final AuthUseCases _useCases;
 
   AuthBloc({
     required AuthUseCases authUseCases,
-  }) : _authUseCases = authUseCases,
+  }) : _useCases = authUseCases,
        super(const AuthState()) {
     on<_Login>(_onLogin);
     on<_Register>(_onRegister);
@@ -1935,7 +1937,7 @@ class AuthBloc extends HydratedBloc<AuthEvent, AuthState> {
       failure: null,
     ));
     
-    final Either<Failure, UserEntity> result = await _authUseCases.login(event.email, event.password);
+    final Either<Failure, UserEntity> result = await _useCases.login(event.email, event.password);
     
     result.fold(
       (Failure failure) {
@@ -1966,7 +1968,7 @@ class AuthBloc extends HydratedBloc<AuthEvent, AuthState> {
       failure: null,
     ));
     
-    final Either<Failure, UserEntity> result = await _authUseCases.register(event.email, event.password, event.name);
+    final Either<Failure, UserEntity> result = await _useCases.register(event.email, event.password, event.name);
     
     result.fold(
       (Failure failure) {
@@ -1997,7 +1999,7 @@ class AuthBloc extends HydratedBloc<AuthEvent, AuthState> {
       failure: null,
     ));
     
-    final Either<Failure, void> result = await _authUseCases.logout();
+    final Either<Failure, void> result = await _useCases.logout();
     
     result.fold(
       (Failure failure) {
@@ -2027,7 +2029,7 @@ class AuthBloc extends HydratedBloc<AuthEvent, AuthState> {
       failure: null,
     ));
     
-    final Either<Failure, bool> result = await _authUseCases.isAuthenticated();
+    final Either<Failure, bool> result = await _useCases.isAuthenticated();
     
     if (result.isLeft()) {
       final Failure failure = result.fold((Failure l) => l, (bool r) => throw Exception());
@@ -2051,7 +2053,7 @@ class AuthBloc extends HydratedBloc<AuthEvent, AuthState> {
       return;
     }
     
-    final Either<Failure, UserEntity?> userResult = await _authUseCases.getCurrentUser();
+    final Either<Failure, UserEntity?> userResult = await _useCases.getCurrentUser();
     
     userResult.fold(
       (Failure failure) {
@@ -2837,9 +2839,19 @@ Future<void> main({AppEnvironment? environment}) async {
 
   FlutterError.onError = (FlutterErrorDetails details) {
     FlutterError.presentError(details);
+    if (AppConfiguration.enableLogging) {
+      TalkerService.instance.handle(details.exception, details.stack);
+    }
   };
 
-  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) => true;
+  // Errors outside the widget tree (a Future nobody awaited, a timer…).
+  // Returning true marks them as handled, so report them or they vanish.
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    FlutterError.reportError(
+      FlutterErrorDetails(exception: error, stack: stack, library: 'uncaught async error'),
+    );
+    return true;
+  };
 
   runApp(
     MultiBlocProvider(
@@ -3483,6 +3495,7 @@ class AppConfiguration {
 }
 ''';
   static const String _application_injector_dart = r'''import 'package:get_it/get_it.dart';
+import 'config/app_configuration.dart';
 import '../core/network/http_client.dart';
 import '../core/utils/secure_storage_utils.dart';
 import '../core/database/app_database.dart';
@@ -3532,7 +3545,7 @@ class Injector {
 
   static void _other() {
     registerLazySingleton<HttpClient>(
-      () => HttpClient('https://api.example.com'),
+      () => HttpClient(AppConfiguration.baseUrl),
     );
     registerLazySingleton<SecureStorageUtils>(
       () => SecureStorageUtils(),

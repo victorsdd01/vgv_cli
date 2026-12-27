@@ -334,7 +334,12 @@ void main() => app.main();
       return 1;
     }
     final config = _config(project, _detectPlatforms(), includeLefthook: true);
-    await _inParent(project, () => const LefthookGenerator().generate(config));
+    final toolchain = await FlutterToolchain.resolve();
+    await _inParent(
+      project,
+      () => const LefthookGenerator()
+          .generate(config, commandPrefix: toolchain.hintPrefix),
+    );
 
     _done('lefthook configured', <String>[
       'lefthook.yml: format + analyze on commit, tests on push.',

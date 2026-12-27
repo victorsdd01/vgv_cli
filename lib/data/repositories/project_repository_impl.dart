@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import '../../core/utils/agent_rules_generator.dart';
+import '../../core/utils/analysis_options_generator.dart';
 import '../../core/utils/fastlane_generator.dart';
 import '../../core/utils/lefthook_generator.dart';
 import '../../core/utils/polish_generators.dart';
@@ -90,6 +91,8 @@ class ProjectRepositoryImpl implements ProjectRepository {
       await _fileSystemDataSource.createLinterRules(config.projectName);
     }
 
+    const AnalysisOptionsGenerator().generate(config.projectName);
+
     await _fileSystemDataSource.createBuildYaml(config.projectName);
 
     await _fileSystemDataSource.createVSCodeLaunchConfig(
@@ -153,7 +156,8 @@ class ProjectRepositoryImpl implements ProjectRepository {
     await const AgentRulesGenerator().generate(config);
 
     // Scaffold lefthook git hooks (format/analyze on commit) if requested.
-    await const LefthookGenerator().generate(config);
+    await const LefthookGenerator()
+        .generate(config, commandPrefix: _toolchain.hintPrefix);
 
     // Apply the brand seed color to the Material 3 theme, if chosen.
     await const ThemeSeedGenerator().generate(config);
@@ -176,6 +180,10 @@ class ProjectRepositoryImpl implements ProjectRepository {
     if (config.includeSplash) {
       warnings.add('Generate splash screen: dart run flutter_native_splash:create');
     }
+
+    // Last code step: the templates are not laid out for the project's own
+    // formatter, and the lefthook pre-commit hook rejects unformatted files.
+    await _flutterCommandDataSource.formatCode(config.projectName);
 
     // Initialize git unless the user opted out with --no-git.
     if (!config.skipGitInit) {

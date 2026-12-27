@@ -1,4 +1,5 @@
 import 'package:get_it/get_it.dart';
+import 'config/app_configuration.dart';
 import '../core/network/http_client.dart';
 import '../core/utils/secure_storage_utils.dart';
 import '../core/database/app_database.dart';
@@ -48,7 +49,7 @@ class Injector {
 
   static void _other() {
     registerLazySingleton<HttpClient>(
-      () => HttpClient('https://api.example.com'),
+      () => HttpClient(AppConfiguration.baseUrl),
     );
     registerLazySingleton<SecureStorageUtils>(
       () => SecureStorageUtils(),

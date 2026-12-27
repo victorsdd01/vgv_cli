@@ -10,11 +10,11 @@ part 'auth_event.dart';
 part 'auth_state.dart';
 
 class AuthBloc extends HydratedBloc<AuthEvent, AuthState> {
-  final AuthUseCases _authUseCases;
+  final AuthUseCases _useCases;
 
   AuthBloc({
     required AuthUseCases authUseCases,
-  }) : _authUseCases = authUseCases,
+  }) : _useCases = authUseCases,
        super(const AuthState()) {
     on<_Login>(_onLogin);
     on<_Register>(_onRegister);
@@ -42,7 +42,7 @@ class AuthBloc extends HydratedBloc<AuthEvent, AuthState> {
       failure: null,
     ));
     
-    final Either<Failure, UserEntity> result = await _authUseCases.login(event.email, event.password);
+    final Either<Failure, UserEntity> result = await _useCases.login(event.email, event.password);
     
     result.fold(
       (Failure failure) {
@@ -73,7 +73,7 @@ class AuthBloc extends HydratedBloc<AuthEvent, AuthState> {
       failure: null,
     ));
     
-    final Either<Failure, UserEntity> result = await _authUseCases.register(event.email, event.password, event.name);
+    final Either<Failure, UserEntity> result = await _useCases.register(event.email, event.password, event.name);
     
     result.fold(
       (Failure failure) {
@@ -104,7 +104,7 @@ class AuthBloc extends HydratedBloc<AuthEvent, AuthState> {
       failure: null,
     ));
     
-    final Either<Failure, void> result = await _authUseCases.logout();
+    final Either<Failure, void> result = await _useCases.logout();
     
     result.fold(
       (Failure failure) {
@@ -134,7 +134,7 @@ class AuthBloc extends HydratedBloc<AuthEvent, AuthState> {
       failure: null,
     ));
     
-    final Either<Failure, bool> result = await _authUseCases.isAuthenticated();
+    final Either<Failure, bool> result = await _useCases.isAuthenticated();
     
     if (result.isLeft()) {
       final Failure failure = result.fold((Failure l) => l, (bool r) => throw Exception());
@@ -158,7 +158,7 @@ class AuthBloc extends HydratedBloc<AuthEvent, AuthState> {
       return;
     }
     
-    final Either<Failure, UserEntity?> userResult = await _authUseCases.getCurrentUser();
+    final Either<Failure, UserEntity?> userResult = await _useCases.getCurrentUser();
     
     userResult.fold(
       (Failure failure) {

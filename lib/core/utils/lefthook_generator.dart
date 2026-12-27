@@ -10,13 +10,17 @@ import '../../domain/entities/project_config.dart';
 class LefthookGenerator {
   const LefthookGenerator();
 
-  Future<void> generate(ProjectConfig config) async {
+  /// [commandPrefix] is `FlutterToolchain.hintPrefix`: in an FVM-pinned project
+  /// the hooks must go through `fvm`, or every commit/push would analyze and
+  /// test with the global SDK (and `flutter test` would re-resolve the packages
+  /// against it).
+  Future<void> generate(ProjectConfig config, {String commandPrefix = ''}) async {
     if (!config.includeLefthook) return;
     final root = config.projectName;
-    _write(path.join(root, 'lefthook.yml'), _lefthookYml());
+    _write(path.join(root, 'lefthook.yml'), _lefthookYml(commandPrefix));
   }
 
-  String _lefthookYml() => '''# Managed by lefthook — https://github.com/evilmartians/lefthook
+  String _lefthookYml(String prefix) => '''# Managed by lefthook — https://github.com/evilmartians/lefthook
 #
 # Install the binary once (pick one):
 #   brew install lefthook          # macOS
@@ -29,16 +33,16 @@ pre-commit:
   commands:
     format:
       glob: "*.dart"
-      run: dart format --set-exit-if-changed {staged_files}
+      run: ${prefix}dart format --set-exit-if-changed {staged_files}
       stage_fixed: true
     analyze:
       glob: "*.dart"
-      run: dart analyze --fatal-infos
+      run: ${prefix}dart analyze --fatal-infos
 
 pre-push:
   commands:
     test:
-      run: flutter test
+      run: ${prefix}flutter test
 ''';
 
   void _write(String filePath, String content) {

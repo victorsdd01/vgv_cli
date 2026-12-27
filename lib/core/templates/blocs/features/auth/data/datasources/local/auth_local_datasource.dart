@@ -13,16 +13,16 @@ abstract interface class AuthLocalDataSource {
 }
 
 class AuthLocalDataSourceImpl implements AuthLocalDataSource {
-  final AppDatabase _database;
+  final AppDatabase _appDatabase;
 
   AuthLocalDataSourceImpl({
     required AppDatabase database,
-  }) : _database = database;
+  }) : _appDatabase = database;
 
   @override
   Future<Either<Failure, UserModel?>> getUserByEmail(String email) async {
     try {
-      final User? user = await _database.getUserByEmail(email);
+      final User? user = await _appDatabase.getUserByEmail(email);
       if (user == null) {
         return const Right<Failure, UserModel?>(null);
       }
@@ -42,9 +42,9 @@ class AuthLocalDataSourceImpl implements AuthLocalDataSource {
   @override
   Future<Either<Failure, void>> saveUser(UserModel user) async {
     try {
-      final User? existingUser = await _database.getUserByEmail(user.email);
+      final User? existingUser = await _appDatabase.getUserByEmail(user.email);
       if (existingUser != null) {
-        await _database.updateUser(
+        await _appDatabase.updateUser(
           User(
             id: existingUser.id,
             email: user.email,
@@ -54,7 +54,7 @@ class AuthLocalDataSourceImpl implements AuthLocalDataSource {
           ),
         );
       } else {
-        await _database.insertUser(
+        await _appDatabase.insertUser(
           UsersCompanion(
             email: Value<String>(user.email),
             name: Value<String?>(user.name),
@@ -71,7 +71,7 @@ class AuthLocalDataSourceImpl implements AuthLocalDataSource {
   @override
   Future<Either<Failure, void>> deleteUser(String userId) async {
     try {
-      await _database.deleteUser(int.parse(userId));
+      await _appDatabase.deleteUser(int.parse(userId));
       return const Right<Failure, void>(null);
     } catch (e) {
       return Left<Failure, void>(CacheFailure(message: 'Failed to delete user: $e'));
@@ -81,7 +81,7 @@ class AuthLocalDataSourceImpl implements AuthLocalDataSource {
   @override
   Future<Either<Failure, List<UserModel>>> getAllUsers() async {
     try {
-      final List<User> users = await _database.getAllUsers();
+      final List<User> users = await _appDatabase.getAllUsers();
       final List<UserModel> models = users.map((User user) => UserModel(
         id: user.id.toString(),
         email: user.email,
@@ -98,7 +98,7 @@ class AuthLocalDataSourceImpl implements AuthLocalDataSource {
   @override
   Future<Either<Failure, void>> clearUsers() async {
     try {
-      await _database.clearUsers();
+      await _appDatabase.clearUsers();
       return const Right<Failure, void>(null);
     } catch (e) {
       return Left<Failure, void>(CacheFailure(message: 'Failed to clear users: $e'));

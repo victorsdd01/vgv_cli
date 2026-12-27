@@ -4,13 +4,13 @@ import '../../application/generated/l10n.dart';
 
 abstract class TStateful<
   T extends StatefulWidget,
-  Bloc extends BlocBase<dynamic>?
+  B extends BlocBase<dynamic>?
 > extends State<T> with AutomaticKeepAliveClientMixin {
   
   @override
   bool get wantKeepAlive => false;
 
-  Bloc get bloc;
+  B get bloc;
 
   Widget bodyWidget(
     BuildContext context,

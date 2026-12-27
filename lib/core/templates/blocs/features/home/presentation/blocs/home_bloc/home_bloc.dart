@@ -10,11 +10,11 @@ part 'home_event.dart';
 part 'home_state.dart';
 
 class HomeBloc extends HydratedBloc<HomeEvent, HomeState> {
-  final HomeUseCases _homeUseCases;
+  final HomeUseCases _useCases;
 
   HomeBloc({
     required HomeUseCases homeUseCases,
-  }) : _homeUseCases = homeUseCases,
+  }) : _useCases = homeUseCases,
        super(const HomeState()) {
     on<_Initialized>(_onInitialized);
     on<_ResetSuccessAndErrorStatus>(_onResetSuccessAndErrorStatus);
@@ -39,7 +39,7 @@ class HomeBloc extends HydratedBloc<HomeEvent, HomeState> {
       failure: null,
     ));
     
-    final Either<Failure, List<HomeEntity>> result = await _homeUseCases.fetchData();
+    final Either<Failure, List<HomeEntity>> result = await _useCases.fetchData();
     
     result.fold(
       (Failure failure) {

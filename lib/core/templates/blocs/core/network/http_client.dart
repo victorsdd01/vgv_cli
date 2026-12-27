@@ -7,6 +7,8 @@ import '../utils/secure_storage_utils.dart';
 import 'package:pretty_dio_logger/pretty_dio_logger.dart';
 import 'package:talker_dio_logger/talker_dio_logger.dart';
 
+// The HTTP verbs keep their wire spelling on purpose.
+// ignore: constant_identifier_names
 enum RequestType { GET, POST, PUT, DELETE, PATCH }
 
 class RefreshTokenAuthException implements Exception {

@@ -29,6 +29,9 @@ abstract class FlutterCommandDataSource {
   /// Returns true if code generation (build_runner) succeeded.
   Future<bool> runBuildRunner(String projectName);
 
+  /// Runs `dart format` over the project's own code (best-effort).
+  Future<void> formatCode(String projectName);
+
   Future<void> setupCocoaPods(String projectName, List<PlatformType> platforms);
 }
 
@@ -241,6 +244,24 @@ class FlutterCommandDataSourceImpl implements FlutterCommandDataSource {
       return result.exitCode == 0;
     } catch (_) {
       return false;
+    }
+  }
+
+  @override
+  Future<void> formatCode(String projectName) async {
+    final targets = <String>['lib', 'test', 'tool']
+        .where((dir) => Directory(p.join(projectName, dir)).existsSync())
+        .toList();
+    if (targets.isEmpty) return;
+    try {
+      await Process.run(
+        _toolchain.dartExecutable,
+        _toolchain.dart(<String>['format', ...targets]),
+        workingDirectory: projectName,
+        runInShell: true,
+      );
+    } catch (_) {
+      // Cosmetic: never fail generation over formatting.
     }
   }
 
