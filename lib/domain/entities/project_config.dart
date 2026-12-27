@@ -49,7 +49,7 @@ class ProjectConfig {
   final bool desktopWindow;
 
   /// AI agents to generate a coding-rules file for (BLoC+freezed,
-  /// TStateless/TStatefull, no setState, Clean Architecture…). Empty = none.
+  /// TStateless/TStateful, no setState, Clean Architecture…). Empty = none.
   final List<AiAgent> aiAgents;
 
   const ProjectConfig({

@@ -849,6 +849,8 @@ class GenRunner {
       ..info('  ${lightCyan.wrap('vgv gen api <Name> --from api.yaml')} ${styleDim.wrap('freezed models + a working API client from an OpenAPI spec')}')
       ..info('  ${lightCyan.wrap('vgv gen brick [name]')}               ${styleDim.wrap('render one of your own Mason bricks (see --help)')}')
       ..info('')
+      ..info(styleDim.wrap('  api: methods call the project\'s HttpClient; --stub leaves the bodies to you.'))
+      ..info('')
       ..info(styleDim.wrap('  Options for feature:'))
       ..info('    ${lightCyan.wrap('--no-bloc')}              ${styleDim.wrap('skip the Bloc')}')
       ..info('    ${lightCyan.wrap('--bloc-name <Name>')}     ${styleDim.wrap('custom Bloc class name')}')

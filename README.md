@@ -61,6 +61,7 @@ vgv -q -n my_app
 | `--org <org>` | | Organization identifier (e.g., com.example) |
 | `--output <dir>` | `-o` | Output directory |
 | `--flavors <list>` | | Native flavors to set up (e.g. `dev,staging,prod`) |
+| `--platforms <list>` | | `android,ios,web,windows,macos,linux`, or `mobile`, `desktop`, `all` (default `android,ios,web`) |
 | `--fastlane` | | Configure Fastlane (deploy lanes per flavor) |
 | `--ci` | | Add GitHub Actions (CI, plus deploy with `--fastlane`) |
 | `--fvm` / `--no-fvm` | | Run through FVM (auto-detected on FVM-pinned projects) |
@@ -73,9 +74,15 @@ vgv -q -n my_app
 |---------|-------------|
 | `vgv gen feature <name>` | Full Clean Architecture feature (domain/data/presentation) |
 | `vgv gen model <Name> --from <file.json>` | Freezed model + domain entity from a JSON sample |
-| `vgv gen api <Name> --from <openapi.yaml>` | Typed API client + models from an OpenAPI spec |
+| `vgv gen api <Name> --from <openapi.yaml>` | Working API client + models from an OpenAPI/Swagger spec |
 | `vgv gen bloc <Name> --feature <f>` | Just a BLoC (also: `gen page`, `gen usecase`) |
 | `vgv gen brick [name]` | Render one of **your own** Mason bricks from a git repo |
+
+`gen api` writes one typed method per operation (path, query and header
+parameters, body and response) that calls the project's own `HttpClient`, so it
+works right away: `Injector.get<StoreApi>().getPetById(petId: 7)`. Use `--stub`
+to write the bodies yourself; that is also what you get in a project without
+vgv's `HttpClient`.
 
 Generators auto-wire DI + routes and run `build_runner` for you
 (`--no-wire` / `--no-build-runner` to skip).
@@ -121,15 +128,18 @@ release production, or run the *Deploy* workflow by hand for any flavor.
 
 #### Flavors
 
-`vgv add flavors` reads your current application id, refuses to
-touch a project that already declares product flavors, and writes the Android
+`vgv add flavors` reads your current application id and writes the Android
 product flavors, iOS build configs and schemes, per-flavor launcher icons and
 a `lib/main_<flavor>.dart` per flavor that calls your existing `main()`.
 It also reads the display name your app already uses and asks whether to keep
 it (the flavors just append their suffix) or change it — so adding flavors
 never renames your app behind your back.
 
-Flags: `--flavors dev,prod`, `--app-name <name>`, `--bundle-id <id>`, `--force`.
+A project that already has some of them only gets the missing ones, for example
+`vgv add flavors --flavors staging` when you started with dev and prod.
+
+Flags: `--flavors dev,prod`, `--app-name <name>`, `--force`, and
+`--bundle-id <id>` when the current id cannot be detected.
 
 ### Utilities
 
@@ -137,10 +147,30 @@ Flags: `--flavors dev,prod`, `--app-name <name>`, `--bundle-id <id>`, `--force`.
 |---------|-------------|
 | `vgv doctor` | Check the toolchain (Flutter, Dart, git + optional tools) |
 | `vgv deps` | Audit the dependency versions the CLI pins against pub.dev |
-| `vgv config init` | Create a `vgv.yaml` with your default flags |
+| `vgv config init [--global]` | Create a `vgv.yaml` (or `~/.vgvrc`) with your presets |
 | `vgv config show` | Show the effective presets |
 
-Presets precedence: **flags > `vgv.yaml` > `~/.vgvrc`**.
+#### Presets
+
+Every choice of the wizard can be preset, so `vgv -q -n my_app` creates a project
+the way you always do. In interactive mode, what a preset answers is not asked.
+
+```yaml
+# vgv.yaml, or ~/.vgvrc for all your projects
+org: com.mycompany
+output: ~/projects
+platforms: [android, ios, web]
+flavors: [dev, prod]
+fastlane: true
+ci: true
+lefthook: true
+agents: [claude, cursor]
+seed: "4B60AA"
+```
+
+Also: `git`, `fvm`, `linter`, `splash`, `window`, `icon` and `bricks`.
+Precedence: **flags > `vgv.yaml` > `~/.vgvrc`**; `--no-fastlane` and `--no-ci`
+turn a preset off for one project.
 
 ### FVM
 

@@ -767,6 +767,18 @@ class CliController {
       _logger.info('  ${label('AI rules:')}      ${value(config.aiAgents.map((a) => a.name).join(', '))}');
     }
 
+    // Without a mobile target a flavor is only an entry point: the app has one
+    // id, whatever flavor it runs.
+    if (!config.usesNativeFlavors) {
+      if (config.flutterPlatforms.contains('macos')) {
+        _logger
+          ..info('')
+          ..info('  ${label('macOS ID:')}      ${value(config.appleBaseBundleId)}');
+      }
+      _logger.info('');
+      return;
+    }
+
     // Bundle ID preview: the entered id is production; others derive a suffix.
     // iOS ids cannot contain `_`, so flutter camelCases the name there.
     final baseId = config.baseBundleId;

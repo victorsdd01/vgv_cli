@@ -1225,7 +1225,7 @@ void main() => app.main();
       ..info('')
       ..info(styleBold.wrap('  vgv add — add vgv configuration to an existing project'))
       ..info('')
-      ..info('  ${cmd('vgv add flavors')}   ${dim('[--flavors dev,staging,prod] [--app-name N] [--bundle-id ID]')}')
+      ..info('  ${cmd('vgv add flavors')}   ${dim('[--flavors dev,staging,prod] [--app-name N]  adds the missing ones')}')
       ..info('  ${cmd('vgv add fastlane')}  ${dim('Play Store / App Store lanes per flavor (needs flavors)')}')
       ..info('  ${cmd('vgv add ci')}        ${dim('GitHub Actions: CI, plus deploy per flavor with Fastlane')}')
       ..info('  ${cmd('vgv add lefthook')}  ${dim('format + analyze on commit, tests on push')}')

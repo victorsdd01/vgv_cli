@@ -135,12 +135,13 @@ flutter run --flavor dev -t lib/main_dev.dart
 ```bash
 # Quick create with flags (skips the prompts)
 vgv -q -n my_app --org com.example --flavors dev,prod
+vgv -q -n my_app --platforms ios,macos,web
 vgv --dry-run -n my_app            # preview without writing files
 
 # Scaffold into an existing project
 vgv gen feature profile            # full Clean-Architecture feature
 vgv gen model User --from user.json # freezed model + entity from JSON
-vgv gen api Store --from openapi.yaml
+vgv gen api Store --from openapi.yaml # working client (--stub: empty bodies)
 vgv gen bloc Cart --feature cart   # also: page, usecase
 vgv gen brick                      # render your own Mason bricks (lists them)
 
@@ -151,17 +152,17 @@ vgv screenshots --init             # scaffold a manifest for the CLI renderer
 
 # Add configuration to a project you already have
 vgv add flavors                    # native dev/staging/prod flavors
-vgv add flavors --flavors dev,prod # only some of them
+vgv add flavors --flavors staging  # only some, or one more than you have
 
 # Utilities
 vgv doctor                         # check the toolchain (Flutter/Dart/git + optional)
 vgv deps                           # audit the pinned dependency versions
-vgv config init                    # create a vgv.yaml with default flags
+vgv config init                    # create a vgv.yaml with your presets
 vgv -u                             # update the CLI
 vgv -h                             # full help
 ```
 
-Useful create flags: `--name/-n`, `--org`, `--output/-o`, `--flavors`, `--quick/-q`,
+Useful create flags: `--name/-n`, `--org`, `--output/-o`, `--flavors`, `--platforms`, `--quick/-q`,
 `--no-git`, `--dry-run`, `--fvm`/`--no-fvm`. Precedence for presets:
 **flags > `vgv.yaml` > `~/.vgvrc`**.
 
@@ -181,7 +182,7 @@ my_app/
 │   │   └── l10n/ + generated/      # intl_utils
 │   ├── core/
 │   │   ├── config/                 # AppConfiguration / environments
-│   │   ├── states/                 # TStateless / TStatefull
+│   │   ├── states/                 # TStateless / TStateful
 │   │   └── utils/
 │   ├── features/                   # one folder per feature
 │   │   └── <feature>/
