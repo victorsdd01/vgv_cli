@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -30,14 +31,16 @@ void main() {
         'analyzer:\n  exclude:\n    - build/**\n    - android/**\n\n'
         'linter:\n  rules:\n';
 
-    test('formats at the width the editor uses', () {
+    test('formats at the width the editor uses', () async {
       for (final source in <String>[flutter344, flutter347]) {
         expect(AnalysisOptionsGenerator.tune(source),
             contains('formatter:\n  page_width: 120\n'));
       }
       // Same number as the generated .vscode/settings.json.
+      final source = await Isolate.resolvePackageUri(Uri.parse(
+          'package:vgv_cli/data/datasources/file_system_datasource.dart'));
       expect(
-        File('lib/data/datasources/file_system_datasource.dart').readAsStringSync(),
+        File.fromUri(source!).readAsStringSync(),
         contains('"dart.lineLength": ${AnalysisOptionsGenerator.pageWidth}'),
       );
     });

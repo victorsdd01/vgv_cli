@@ -72,4 +72,93 @@ void main() {
       throwsA(isA<FormatException>()),
     );
   });
+
+  String modelOf(Object? json, {String name = 'X'}) =>
+      gen.build(name: name, json: json)['lib/models/x_model.dart']!;
+
+  test('keys that are not the field name get a JsonKey', () {
+    // Without it `fromJson` looks up `firstName` and crashes on the sample.
+    final model = modelOf(<String, dynamic>{'first_name': 'Ann', 'userID': 1, 'ok': true});
+    expect(model, contains("@JsonKey(name: 'first_name') required String firstName,"));
+    expect(model, contains("@JsonKey(name: 'userID') required int userId,"));
+    expect(model, contains('    required bool ok,'));
+    expect(model, startsWith('// ignore_for_file: invalid_annotation_target'));
+  });
+
+  test('reserved words, digits and repeated names stay valid', () {
+    final model = modelOf(<String, dynamic>{
+      'class': 'a', '2fa': true, 'user_name': 'a', 'userName': 'b', r'$ref': 'r',
+    });
+    expect(model, contains("@JsonKey(name: 'class') required String classValue,"));
+    expect(model, contains("@JsonKey(name: '2fa') required bool value2fa,"));
+    expect(model, contains("@JsonKey(name: 'user_name') required String userName,"));
+    expect(model, contains("@JsonKey(name: 'userName') required String userName2,"));
+    expect(model, contains(r"@JsonKey(name: '\$ref') required String ref,"));
+  });
+
+  test('every element of a list is a sample', () {
+    final model = modelOf(<String, dynamic>{
+      'items': <dynamic>[
+        <String, dynamic>{'price': 10},
+        <String, dynamic>{'price': 10.5, 'note': 'n'},
+      ],
+      'nums': <dynamic>[1, 2.5],
+      'tags': <dynamic>['a', null],
+      'matrix': <dynamic>[<dynamic>[1], <dynamic>[2, 3]],
+      'mixed': <dynamic>[1, 'a'],
+    });
+    expect(model, contains('required double price,'));
+    expect(model, contains('    String? note,'));
+    expect(model, contains('required List<double> nums,'));
+    expect(model, contains('required List<String?> tags,'));
+    expect(model, contains('required List<List<int>> matrix,'));
+    expect(model, contains('required List<dynamic> mixed,'));
+  });
+
+  test('an empty object is a map: a class cannot have zero fields', () {
+    final model = modelOf(<String, dynamic>{'meta': <String, dynamic>{}});
+    expect(model, contains('required Map<String, dynamic> meta,'));
+    expect(model, isNot(contains('class MetaModel')));
+    expect(() => modelOf(<String, dynamic>{}), throwsFormatException);
+  });
+
+  test('a root list of objects describes the element', () {
+    final model = modelOf(<dynamic>[
+      <String, dynamic>{'id': 1, 'name': 'a'},
+      <String, dynamic>{'id': 2, 'name': null},
+    ]);
+    expect(model, contains('required int id,'));
+    expect(model, contains('    String? name,'));
+  });
+
+  test('nullable nested values convert to entities', () {
+    final entity = gen.build(name: 'X', json: <dynamic>[
+      <String, dynamic>{
+        'geo': <String, dynamic>{'lat': 1},
+        'points': <dynamic>[<String, dynamic>{'x': 1}, null],
+      },
+      <String, dynamic>{'geo': null},
+    ])['lib/models/x_entity.dart']!;
+    expect(entity, contains('geo: model.geo == null ? null : GeoEntity.fromModel(model.geo!),'));
+    expect(entity, contains('points: model.points?.map((PointModel? e) => '
+        'e == null ? null : PointEntity.fromModel(e)).toList(),'));
+  });
+
+  test('class names: suffix not doubled, digits and collisions handled', () {
+    expect(
+      gen.build(name: 'UserModel', json: <String, dynamic>{'id': 1}).keys,
+      contains('lib/models/user_model.dart'),
+    );
+    final model = modelOf(<String, dynamic>{
+      '3d_model': <String, dynamic>{'a': 1},
+      'categories': <dynamic>[<String, dynamic>{'n': 1}],
+      'a': <String, dynamic>{'geo': <String, dynamic>{'x': 1}},
+      'b': <String, dynamic>{'geo': <String, dynamic>{'y': 1}},
+    });
+    expect(model, contains('abstract class X3dModelModel '));
+    expect(model, contains('abstract class CategoryModel '));
+    expect(model, contains('abstract class GeoModel '));
+    expect(model, contains('abstract class Geo2Model '));
+    expect(() => modelOf(<String, dynamic>{'a': 1}, name: '2fa'), throwsFormatException);
+  });
 }

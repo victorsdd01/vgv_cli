@@ -1,3 +1,4 @@
+import 'dart_names.dart';
 import 'recase.dart';
 
 /// Options for `vgv gen feature`.
@@ -10,11 +11,12 @@ class FeatureOptions {
     String? pageName,
     this.statelessPage = true,
     this.addBlocToPage = true,
+    this.blocCallsUseCases = true,
   })  : feature = ReCase(featureName),
         // Bloc/page names default to the feature name; strip a trailing
         // "bloc"/"page" so we don't emit auth_bloc_bloc.dart etc.
-        bloc = ReCase(_stripSuffix(blocName ?? featureName, 'bloc')),
-        page = ReCase(_stripSuffix(pageName ?? featureName, 'page'));
+        bloc = ReCase(stripNameSuffix(blocName ?? featureName, 'bloc')),
+        page = ReCase(stripNameSuffix(pageName ?? featureName, 'page'));
 
   final ReCase feature;
   final ReCase bloc;
@@ -24,15 +26,10 @@ class FeatureOptions {
   final bool statelessPage;
   final bool addBlocToPage;
 
-  static String _stripSuffix(String input, String suffix) {
-    final r = ReCase(input);
-    final words = r.snakeCase.split('_');
-    if (words.length > 1 && words.last == suffix) {
-      words.removeLast();
-      return words.join('_');
-    }
-    return input;
-  }
+  /// Whether the bloc loads through `<Feature>UseCases.fetchData()`. False when
+  /// it is added to a feature whose use cases have no such method (or that has
+  /// none): the call would not compile.
+  final bool blocCallsUseCases;
 }
 
 /// Builds the file map for a Clean Architecture feature, matching the
@@ -203,7 +200,50 @@ class ${F}RepositoryImpl implements ${F}Repository {
 
   // ---- presentation: bloc -------------------------------------------------
 
+  /// A bloc with no dependencies, for features without a `fetchData()`.
+  String _standaloneBloc(FeatureOptions o) {
+    final B = o.bloc.pascalCase;
+    final b = o.bloc.snakeCase;
+    return '''import 'package:hydrated_bloc/hydrated_bloc.dart';
+import 'package:freezed_annotation/freezed_annotation.dart';
+import '../../../../../core/errors/failures.dart';
+
+part '${b}_bloc.freezed.dart';
+part '${b}_event.dart';
+part '${b}_state.dart';
+
+class ${B}Bloc extends HydratedBloc<${B}Event, ${B}State> {
+  ${B}Bloc() : super(const ${B}State()) {
+    on<_Started>(_onStarted);
+  }
+
+  Future<void> _onStarted(_Started event, Emitter<${B}State> emit) async {
+    emit(state.copyWith(
+      status: state.status.copyWith(isLoading: true),
+      successStatus: state.successStatus.copyWith(load: false),
+      errorStatus: state.errorStatus.copyWith(load: false),
+      failure: null,
+    ));
+
+    // TODO: inject the use cases this bloc needs and call them here.
+
+    emit(state.copyWith(
+      status: state.status.copyWith(isLoading: false),
+      successStatus: state.successStatus.copyWith(load: true),
+    ));
+  }
+
+  @override
+  ${B}State? fromJson(Map<String, dynamic> json) => null;
+
+  @override
+  Map<String, dynamic>? toJson(${B}State state) => null;
+}
+''';
+  }
+
   String _bloc(FeatureOptions o) {
+    if (!o.blocCallsUseCases) return _standaloneBloc(o);
     final B = o.bloc.pascalCase;
     final b = o.bloc.snakeCase;
     final F = o.feature.pascalCase;
@@ -219,10 +259,10 @@ part '${b}_event.dart';
 part '${b}_state.dart';
 
 class ${B}Bloc extends HydratedBloc<${B}Event, ${B}State> {
-  final ${F}UseCases _${c}UseCases;
+  final ${F}UseCases _useCases;
 
   ${B}Bloc({required ${F}UseCases ${c}UseCases})
-      : _${c}UseCases = ${c}UseCases,
+      : _useCases = ${c}UseCases,
         super(const ${B}State()) {
     on<_Started>(_onStarted);
   }
@@ -235,7 +275,7 @@ class ${B}Bloc extends HydratedBloc<${B}Event, ${B}State> {
       failure: null,
     ));
 
-    final Either<Failure, void> result = await _${c}UseCases.fetchData();
+    final Either<Failure, void> result = await _useCases.fetchData();
 
     result.fold(
       (Failure failure) => emit(state.copyWith(

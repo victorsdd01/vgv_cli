@@ -7,6 +7,7 @@ import 'package:yaml/yaml.dart';
 
 import 'api_generator.dart';
 import 'brick_runner.dart';
+import 'dart_names.dart';
 import 'feature_generator.dart';
 import 'flutter_toolchain.dart';
 import 'model_generator.dart';
@@ -14,12 +15,101 @@ import 'recase.dart';
 
 /// Routes `vgv gen <subcommand>` — scaffolds code into an existing project.
 class GenRunner {
-  GenRunner({Logger? logger, bool? interactive})
-      : _logger = logger ?? Logger(),
-        _interactive = interactive ?? stdin.hasTerminal;
+  GenRunner({
+    Logger? logger,
+    bool? interactive,
+    Future<ProcessResult> Function(String executable, List<String> args)? runProcess,
+  })  : _logger = logger ?? Logger(),
+        // Both ends: mason_logger throws when stdout is piped or captured, and
+        // `/dev/null` on stdin still counts as a terminal.
+        _interactive = interactive ?? (stdin.hasTerminal && stdout.hasTerminal),
+        _runProcess = runProcess ?? _defaultRunProcess;
 
   final Logger _logger;
   final bool _interactive;
+
+  /// Runs `dart …` in the project. Injectable so tests don't spawn toolchains.
+  final Future<ProcessResult> Function(String executable, List<String> args) _runProcess;
+
+  static Future<ProcessResult> _defaultRunProcess(String executable, List<String> args) =>
+      Process.run(executable, args, runInShell: true);
+
+  /// `gen feature wish list` would otherwise generate `wish` and drop the rest.
+  bool _onlyOneName(ArgResults res) {
+    if (res.rest.length <= 1) return true;
+    _logger
+      ..err('Unexpected argument "${res.rest[1]}".')
+      ..info(styleDim.wrap('  For a name with several words use '
+          '${ReCase(res.rest.join(' ')).snakeCase}.'));
+    return false;
+  }
+
+  /// Whether [name] can become class and file names; explains why when not.
+  bool _isUsable(String name, String what) {
+    if (isUsableName(name)) return true;
+    _logger.err('Invalid $what name "$name": it must start with a letter (a-z).');
+    return false;
+  }
+
+  /// Writes [files]; when some already exist and [force] is off, lists them and
+  /// writes nothing. Returns whether they were written.
+  bool _write(Map<String, String> files, {required bool force}) {
+    final existing = files.keys.where((p) => File(p).existsSync()).toList();
+    if (existing.isNotEmpty && !force) {
+      _logger.err('These files already exist (use --force to overwrite):');
+      for (final e in existing) {
+        _logger.err('  $e');
+      }
+      return false;
+    }
+    for (final entry in files.entries) {
+      (File(entry.key)..parent.createSync(recursive: true))
+          .writeAsStringSync(entry.value);
+    }
+    return true;
+  }
+
+  /// Lays [paths] out like the rest of the project (its own page width), so
+  /// they pass a `dart format --set-exit-if-changed` hook. Best-effort.
+  Future<void> _format(Iterable<String> paths) async {
+    if (paths.isEmpty) return;
+    final toolchain = await FlutterToolchain.resolve();
+    try {
+      await _runProcess(
+          toolchain.dartExecutable, toolchain.dart(<String>['format', ...paths]));
+    } catch (_) {
+      // Cosmetic.
+    }
+  }
+
+  /// Whether `dart format` would leave [path] alone.
+  Future<bool> _isFormatted(String path) async {
+    final toolchain = await FlutterToolchain.resolve();
+    try {
+      final result = await _runProcess(
+          toolchain.dartExecutable,
+          toolchain.dart(
+              <String>['format', '--output=none', '--set-exit-if-changed', path]));
+      return result.exitCode == 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static const String _injectorPath = 'lib/application/injector.dart';
+  static const String _routesPath = 'lib/application/routes/routes.dart';
+
+  /// Runs [wire] (which edits the injector and/or the routes) and re-formats
+  /// the files that were formatted before, leaving a hand-laid-out one alone.
+  Future<T> _keepingFormat<T>(T Function() wire) async {
+    final formatted = <String>[
+      for (final path in const <String>[_injectorPath, _routesPath])
+        if (File(path).existsSync() && await _isFormatted(path)) path,
+    ];
+    final result = wire();
+    await _format(formatted);
+    return result;
+  }
 
   Future<int> run(List<String> args) async {
     if (args.isEmpty || args.first == '-h' || args.first == '--help') {
@@ -96,6 +186,7 @@ class GenRunner {
       return 1;
     }
 
+    if (!_onlyOneName(res) || !_isUsable(featureName, 'feature')) return 1;
     final feature = ReCase(featureName);
 
     // Resolve options: flags first, then prompt to refine when interactive.
@@ -123,6 +214,9 @@ class GenRunner {
       }
     }
 
+    if (includeBloc && !_isUsable(blocName, 'bloc')) return 1;
+    if (addPage && !_isUsable(pageName, 'page')) return 1;
+
     final options = FeatureOptions(
       featureName: featureName,
       includeBloc: includeBloc,
@@ -135,26 +229,16 @@ class GenRunner {
 
     final files = FeatureGenerator().build(options);
 
-    // Guard against clobbering unless --force.
-    final existing =
-        files.keys.where((path) => File(path).existsSync()).toList();
-    if (existing.isNotEmpty && !(res['force'] as bool)) {
-      _logger.err('These files already exist (use --force to overwrite):');
-      for (final e in existing) {
-        _logger.err('  $e');
-      }
-      return 1;
-    }
+    if (!_write(files, force: res['force'] as bool)) return 1;
+    await _format(files.keys);
 
-    for (final entry in files.entries) {
-      final file = File(entry.key)..parent.createSync(recursive: true);
-      file.writeAsStringSync(entry.value);
-    }
-
-    final wired = (res['wire'] as bool) ? _wireFeature(options) : <String>[];
+    final wired = (res['wire'] as bool)
+        ? await _keepingFormat(() => _wireFeature(options))
+        : <String>[];
     _report(options, files.keys.toList()..sort(), wired);
-    await _afterCodegen(needsFreezed: true, skip: !(res['build-runner'] as bool));
-    return 0;
+    // Only the bloc uses freezed.
+    return _afterCodegen(
+        needsFreezed: includeBloc, skip: !(res['build-runner'] as bool));
   }
 
   /// Runs `dart run build_runner build -d` after generating freezed code so the
@@ -163,8 +247,11 @@ class GenRunner {
   /// Goes through FVM when the project is pinned with it: the global `dart`
   /// would re-resolve the packages against a different SDK and rewrite
   /// `package_config.json`, leaving the project unable to build.
-  Future<void> _afterCodegen({required bool needsFreezed, required bool skip}) async {
-    if (!needsFreezed) return;
+  ///
+  /// Returns the exit code: 1 when build_runner ran and failed, since the
+  /// generated code does not compile without its output.
+  Future<int> _afterCodegen({required bool needsFreezed, required bool skip}) async {
+    if (!needsFreezed) return 0;
     final toolchain = await FlutterToolchain.resolve();
     final command = '${toolchain.hintPrefix}dart run build_runner build -d';
     if (skip || !File('pubspec.yaml').existsSync()) {
@@ -172,27 +259,42 @@ class GenRunner {
         ..info('  ${styleDim.wrap('Then run build_runner:')}')
         ..info('       ${lightCyan.wrap(command)}')
         ..info('');
-      return;
+      return 0;
     }
     final progress = _logger.progress('Running build_runner ($command)');
+    var ok = false;
     try {
-      final result = await Process.run(
+      final result = await _runProcess(
         toolchain.dartExecutable,
         toolchain.dart(<String>['run', 'build_runner', 'build', '-d']),
-        runInShell: true,
       );
-      if (result.exitCode == 0) {
+      ok = result.exitCode == 0;
+      if (ok) {
         progress.complete('Generated code is ready (build_runner).');
       } else {
-        progress.fail('build_runner failed — run it manually:');
-        _logger.info('       ${lightCyan.wrap(command)}');
+        progress.fail('build_runner failed:');
+        final output = '${result.stdout}\n${result.stderr}'
+            .split('\n')
+            .where((line) => line.trim().isNotEmpty)
+            .toList();
+        final tail = output.length > 15 ? output.sublist(output.length - 15) : output;
+        for (final line in tail) {
+          _logger.info('    ${styleDim.wrap(line)}');
+        }
       }
-    } catch (_) {
-      progress.fail('Could not run build_runner — run it manually:');
-      _logger.info('       ${lightCyan.wrap(command)}');
+    } catch (e) {
+      progress.fail('Could not run build_runner: $e');
+    }
+    if (!ok) {
+      _logger.info('  Fix it, then run: ${lightCyan.wrap(command)}');
     }
     _logger.info('');
+    return ok ? 0 : 1;
   }
+
+  void _warnTakenBloc(String cls, String feature) => _logger.warn(
+      'injector.dart already registers a $cls from another feature: '
+      'register the one in lib/features/$feature by hand (import it with a prefix).');
 
   /// Best-effort auto-wiring into a vgv-generated project: registers the
   /// datasource/repository/usecases/bloc in `application/injector.dart` and
@@ -206,19 +308,29 @@ class GenRunner {
     final B = o.bloc.pascalCase;
     final bSnake = o.bloc.snakeCase;
 
-    final inj = File('lib/application/injector.dart');
+    final inj = File(_injectorPath);
     if (inj.existsSync()) {
       var s = inj.readAsStringSync();
+      if (s.contains("features/$snake/data/repositories/${snake}_repository_impl.dart'")) {
+        wired.add('application/injector.dart (already registered)');
+      }
+      // Two features can have a bloc of the same name; importing both into the
+      // injector would not compile.
+      final blocTaken = o.includeBloc &&
+          s.contains('<${B}Bloc>') &&
+          !s.contains("features/$snake/presentation/blocs/${bSnake}_bloc/");
       final canWire = s.contains('class Injector {') &&
           s.contains('_registerDataSources() {') &&
-          !s.contains('${F}RemoteDataSource>');
+          // With the `<`: AdminUserRemoteDataSource> also ends in "User…>".
+          !s.contains('<${F}RemoteDataSource>');
       if (canWire) {
+        if (blocTaken) _warnTakenBloc('${B}Bloc', snake);
         final imports = StringBuffer()
           ..writeln("import '../features/$snake/data/datasources/remote/${snake}_remote_datasource.dart';")
           ..writeln("import '../features/$snake/data/repositories/${snake}_repository_impl.dart';")
           ..writeln("import '../features/$snake/domain/repositories/${snake}_repository.dart';")
           ..write("import '../features/$snake/domain/use_cases/${snake}_use_cases.dart';\n");
-        if (o.includeBloc) {
+        if (o.includeBloc && !blocTaken) {
           imports.write("import '../features/$snake/presentation/blocs/${bSnake}_bloc/${bSnake}_bloc.dart';\n");
         }
         s = s.replaceFirst('\nclass Injector {', '$imports\nclass Injector {');
@@ -243,7 +355,7 @@ class GenRunner {
               '      () => ${F}UseCases(repository: get<${F}Repository>()),\n'
               '    );\n',
         );
-        if (o.includeBloc) {
+        if (o.includeBloc && !blocTaken) {
           s = s.replaceFirst(
             'static void _registerBlocs() {\n',
             'static void _registerBlocs() {\n'
@@ -258,24 +370,34 @@ class GenRunner {
     }
 
     if (o.addPage) {
-      final rt = File('lib/application/routes/routes.dart');
+      final rt = File(_routesPath);
       if (rt.existsSync()) {
         var s = rt.readAsStringSync();
         final P = o.page.pascalCase;
         final pSnake = o.page.snakeCase;
+        // The constant's name: `switch` and friends are not identifiers.
+        final route = dartReservedWords.contains(c) ? '${c}Route' : c;
+        // Another feature may own that route or page name already (`login`
+        // belongs to auth): a second one would not compile.
+        final isTaken = RegExp('\\bString $route\\b|\\b${P}Page\\(').hasMatch(s) ||
+            s.contains("'/$snake'");
         final canWire = s.contains('class Routes {') &&
             s.contains('routes: <RouteBase>[') &&
-            !s.contains('${P}Page()');
-        if (canWire) {
+            // Not this same page again (re-run with --force).
+            !s.contains("features/$snake/presentation/pages/${pSnake}_page.dart'");
+        if (canWire && isTaken) {
+          _logger.warn('routes.dart already has a "$snake" route or a ${P}Page: '
+              'add the route for lib/features/$snake by hand.');
+        } else if (canWire) {
           s = s.replaceFirst('\nclass Routes {',
               "import '../../features/$snake/presentation/pages/${pSnake}_page.dart';\n\nclass Routes {");
           s = s.replaceFirst('const Routes._();\n',
-              "const Routes._();\n  static const String $c = '/$snake';\n");
+              "const Routes._();\n  static const String $route = '/$snake';\n");
           s = s.replaceFirst(
             'routes: <RouteBase>[\n',
             'routes: <RouteBase>[\n'
                 '      GoRoute(\n'
-                '        path: Routes.$c,\n'
+                '        path: Routes.$route,\n'
                 '        builder: (BuildContext context, GoRouterState state) => const ${P}Page(),\n'
                 '      ),\n',
           );
@@ -293,6 +415,12 @@ class GenRunner {
       ..addOption('from', help: 'Path to an OpenAPI/Swagger spec (.json/.yaml).')
       ..addOption('feature',
           help: 'Place under lib/features/<f>/data (else lib/api/).')
+      ..addFlag('stub',
+          defaultsTo: false,
+          help: 'Leave the method bodies to you instead of calling HttpClient.')
+      ..addFlag('wire',
+          defaultsTo: true,
+          help: 'Register the client in application/injector.dart.')
       ..addFlag('build-runner', defaultsTo: true)
       ..addFlag('force', abbr: 'f', defaultsTo: false)
       ..addFlag('yes', abbr: 'y', defaultsTo: false);
@@ -317,6 +445,7 @@ class GenRunner {
       _logger.err('A name is required: vgv gen api <Name> --from <spec>');
       return 1;
     }
+    if (!_onlyOneName(res) || !_isUsable(name, 'API')) return 1;
 
     var fromPath = res['from'] as String?;
     fromPath ??= ask ? _logger.prompt('Path to the OpenAPI/Swagger spec:') : null;
@@ -338,21 +467,24 @@ class GenRunner {
       return 1;
     }
 
-    final files = ApiGenerator()
-        .build(name: name, spec: decoded, feature: res['feature'] as String?);
+    // In a project with vgv's HttpClient the methods are fully implemented.
+    final useHttpClient = !(res['stub'] as bool) && _hasHttpClient();
+    final feature = res['feature'] as String?;
+    if (feature != null && !_isUsable(feature, 'feature')) return 1;
+    final files = ApiGenerator().build(
+      name: name,
+      spec: decoded,
+      feature: feature,
+      useHttpClient: useHttpClient,
+    );
+    if (!_write(files, force: res['force'] as bool)) return 1;
+    await _format(files.keys);
 
-    final existing = files.keys.where((p) => File(p).existsSync()).toList();
-    if (existing.isNotEmpty && !(res['force'] as bool)) {
-      _logger.err('These files already exist (use --force to overwrite):');
-      for (final e in existing) {
-        _logger.err('  $e');
-      }
-      return 1;
-    }
-    for (final entry in files.entries) {
-      (File(entry.key)..parent.createSync(recursive: true))
-          .writeAsStringSync(entry.value);
-    }
+    final clientPath = files.keys.singleWhere((p) => p.endsWith('_api.dart'));
+    final cls = '${ReCase(name).pascalCase}Api';
+    final wired = useHttpClient &&
+        (res['wire'] as bool) &&
+        await _keepingFormat(() => _wireApi(cls, clientPath));
 
     _logger
       ..info('')
@@ -360,12 +492,56 @@ class GenRunner {
     for (final p in files.keys.toList()..sort()) {
       _logger.info('    ${styleDim.wrap(p)}');
     }
-    _logger
-      ..info('')
-      ..info('  ${styleDim.wrap('Then implement the stubbed methods in the generated *_api.dart.')}')
-      ..info('');
-    await _afterCodegen(needsFreezed: true, skip: !(res['build-runner'] as bool));
-    return 0;
+    _logger.info('');
+    if (!useHttpClient) {
+      _logger.info('  ${styleDim.wrap('Then implement the stubbed methods in the generated *_api.dart.')}');
+    } else if (wired) {
+      _logger.info('  ${styleDim.wrap('Registered in application/injector.dart — use it with Injector.get<$cls>().')}');
+    } else {
+      _logger.info('  ${styleDim.wrap('Create it with your HttpClient: $cls(Injector.get<HttpClient>())')}');
+    }
+    _logger.info('');
+    // Nothing for build_runner to do when the spec defines no object schemas.
+    final needsFreezed = files.values.any((c) => c.contains('.freezed.dart'));
+    return _afterCodegen(
+        needsFreezed: needsFreezed, skip: !(res['build-runner'] as bool));
+  }
+
+  /// Whether the project has the `HttpClient` vgv generates (or a compatible
+  /// one): what the generated API methods call.
+  bool _hasHttpClient() {
+    final file = File('lib/core/network/http_client.dart');
+    if (!file.existsSync()) return false;
+    final source = file.readAsStringSync();
+    return source.contains('class HttpClient') &&
+        source.contains('Future<Response<dynamic>> request({') &&
+        source.contains('enum RequestType') &&
+        source.contains('GET');
+  }
+
+  /// Registers the API client [cls] next to the data sources. Returns whether
+  /// it is registered (false when the injector is not the one vgv generates).
+  bool _wireApi(String cls, String clientPath) {
+    const anchor = 'static void _registerDataSources() {\n';
+    final file = File(_injectorPath);
+    if (!file.existsSync()) return false;
+    var s = file.readAsStringSync();
+    if (s.contains('<$cls>')) return true;
+    if (!s.contains('\nclass Injector {') ||
+        !s.contains(anchor) ||
+        !s.contains('<HttpClient>')) {
+      return false;
+    }
+    s = s
+        .replaceFirst('\nclass Injector {',
+            "import '../${clientPath.substring('lib/'.length)}';\n\nclass Injector {")
+        .replaceFirst(
+            anchor,
+            '$anchor    registerLazySingleton<$cls>(\n'
+            '      () => $cls(get<HttpClient>()),\n'
+            '    );\n');
+    file.writeAsStringSync(s);
+    return true;
   }
 
   /// Handles `vgv gen bloc|page|usecase <name> --feature <f>`.
@@ -374,6 +550,8 @@ class GenRunner {
       ..addOption('feature', help: 'Target feature (under lib/features/).')
       ..addFlag('stateful', defaultsTo: false, help: 'page: StatefulWidget.')
       ..addOption('bloc', help: 'page: wire this Bloc into the page.')
+      ..addFlag('wire',
+          defaultsTo: true, help: 'bloc: register it in application/injector.dart.')
       ..addFlag('build-runner', defaultsTo: true)
       ..addFlag('force', abbr: 'f', defaultsTo: false)
       ..addFlag('yes', abbr: 'y', defaultsTo: false);
@@ -406,44 +584,58 @@ class GenRunner {
       _logger.err('A feature is required: --feature <feature>');
       return 1;
     }
+    if (!_onlyOneName(res) ||
+        !_isUsable(name, kind) ||
+        !_isUsable(feature, 'feature')) {
+      return 1;
+    }
 
     final gen = FeatureGenerator();
     final Map<String, String> files;
+    FeatureOptions? bloc;
     switch (kind) {
       case 'bloc':
-        files = gen.buildBloc(FeatureOptions(
+        bloc = FeatureOptions(
           featureName: feature,
           blocName: name,
           includeBloc: true,
           addPage: false,
-        ));
+          blocCallsUseCases: _hasFetchData(feature),
+        );
+        files = gen.buildBloc(bloc);
       case 'page':
         final blocName = res['bloc'] as String?;
-        files = gen.buildPage(FeatureOptions(
+        final options = FeatureOptions(
           featureName: feature,
           pageName: name,
           blocName: blocName ?? name,
           includeBloc: blocName != null,
           addBlocToPage: blocName != null,
           statelessPage: !(res['stateful'] as bool),
-        ));
+        );
+        if (blocName != null) {
+          final b = options.bloc.snakeCase;
+          final path = 'lib/features/${options.feature.snakeCase}'
+              '/presentation/blocs/${b}_bloc/${b}_bloc.dart';
+          if (!File(path).existsSync()) {
+            _logger
+              ..err('Bloc not found: $path')
+              ..info(styleDim.wrap('  Create it first: vgv gen bloc '
+                  '${options.bloc.pascalCase} --feature ${options.feature.snakeCase}'));
+            return 1;
+          }
+        }
+        files = gen.buildPage(options);
       case 'usecase':
       default:
         files = gen.buildUseCases(FeatureOptions(featureName: feature));
     }
 
-    final existing = files.keys.where((p) => File(p).existsSync()).toList();
-    if (existing.isNotEmpty && !(res['force'] as bool)) {
-      _logger.err('These files already exist (use --force to overwrite):');
-      for (final e in existing) {
-        _logger.err('  $e');
-      }
-      return 1;
-    }
-    for (final entry in files.entries) {
-      (File(entry.key)..parent.createSync(recursive: true))
-          .writeAsStringSync(entry.value);
-    }
+    if (!_write(files, force: res['force'] as bool)) return 1;
+    await _format(files.keys);
+    final registered = bloc != null &&
+        (res['wire'] as bool) &&
+        await _keepingFormat(() => _wireBloc(bloc!));
 
     _logger
       ..info('')
@@ -452,12 +644,65 @@ class GenRunner {
       _logger.info('    ${styleDim.wrap(p)}');
     }
     _logger.info('');
+    if (bloc != null) {
+      final cls = '${bloc.bloc.pascalCase}Bloc';
+      _logger
+        ..info('  ${styleDim.wrap(registered ? 'Registered in application/injector.dart — use it with Injector.get<$cls>().' : 'Register $cls in your dependency injection before using it.')}')
+        ..info('');
+    }
     // Only the bloc uses freezed.
-    await _afterCodegen(
+    return _afterCodegen(
       needsFreezed: kind == 'bloc',
       skip: !(res['build-runner'] as bool),
     );
-    return 0;
+  }
+
+  /// Whether the feature's use cases have the `fetchData()` a generated bloc
+  /// calls. `auth`, for one, has login/register/… instead.
+  bool _hasFetchData(String feature) {
+    final f = ReCase(feature).snakeCase;
+    final file = File('lib/features/$f/domain/use_cases/${f}_use_cases.dart');
+    return file.existsSync() && file.readAsStringSync().contains(' fetchData()');
+  }
+
+  /// Registers a bloc added with `gen bloc`, and exports it from the feature's
+  /// barrel. Returns whether it is registered: false when the injector is not
+  /// vgv's, or when the use cases the bloc needs are not registered either.
+  bool _wireBloc(FeatureOptions o) {
+    final F = o.feature.pascalCase;
+    final c = o.feature.camelCase;
+    final snake = o.feature.snakeCase;
+    final b = o.bloc.snakeCase;
+    final cls = '${o.bloc.pascalCase}Bloc';
+
+    final barrel = File('lib/features/$snake/presentation/blocs/blocs.dart');
+    final export = "export '${b}_bloc/${b}_bloc.dart';";
+    if (barrel.existsSync() && !barrel.readAsStringSync().contains(export)) {
+      barrel.writeAsStringSync('${barrel.readAsStringSync().trimRight()}\n$export\n');
+    }
+
+    const anchor = 'static void _registerBlocs() {\n';
+    final file = File(_injectorPath);
+    if (!file.existsSync()) return false;
+    var s = file.readAsStringSync();
+    if (s.contains('<$cls>')) {
+      if (s.contains("features/$snake/presentation/blocs/${b}_bloc/")) return true;
+      _warnTakenBloc(cls, snake);
+      return false;
+    }
+    if (!s.contains('\nclass Injector {') || !s.contains(anchor)) return false;
+    if (o.blocCallsUseCases && !s.contains('<${F}UseCases>')) return false;
+    final args = o.blocCallsUseCases ? '${c}UseCases: get<${F}UseCases>()' : '';
+    s = s
+        .replaceFirst('\nclass Injector {',
+            "import '../features/$snake/presentation/blocs/${b}_bloc/${b}_bloc.dart';\n\nclass Injector {")
+        .replaceFirst(
+            anchor,
+            '$anchor    registerLazySingleton<$cls>(\n'
+            '      () => $cls($args),\n'
+            '    );\n');
+    file.writeAsStringSync(s);
+    return true;
   }
 
   Future<int> _model(List<String> args) async {
@@ -491,6 +736,9 @@ class GenRunner {
       _logger.err('A model name is required: vgv gen model <Name> --from <file.json>');
       return 1;
     }
+    if (!_onlyOneName(res) || !_isUsable(name, 'model')) return 1;
+    final feature = res['feature'] as String?;
+    if (feature != null && !_isUsable(feature, 'feature')) return 1;
 
     var fromPath = res['from'] as String?;
     fromPath ??= ask ? _logger.prompt('Path to a sample .json file:') : null;
@@ -517,26 +765,15 @@ class GenRunner {
       files = ModelGenerator().build(
         name: name,
         json: decoded,
-        feature: res['feature'] as String?,
+        feature: feature,
       );
     } on FormatException catch (e) {
       _logger.err(e.message);
       return 1;
     }
 
-    final existing = files.keys.where((p) => File(p).existsSync()).toList();
-    if (existing.isNotEmpty && !(res['force'] as bool)) {
-      _logger.err('These files already exist (use --force to overwrite):');
-      for (final e in existing) {
-        _logger.err('  $e');
-      }
-      return 1;
-    }
-
-    for (final entry in files.entries) {
-      (File(entry.key)..parent.createSync(recursive: true))
-          .writeAsStringSync(entry.value);
-    }
+    if (!_write(files, force: res['force'] as bool)) return 1;
+    await _format(files.keys);
 
     _logger
       ..info('')
@@ -545,8 +782,7 @@ class GenRunner {
       _logger.info('    ${styleDim.wrap(path)}');
     }
     _logger.info('');
-    await _afterCodegen(needsFreezed: true, skip: !(res['build-runner'] as bool));
-    return 0;
+    return _afterCodegen(needsFreezed: true, skip: !(res['build-runner'] as bool));
   }
 
   void _report(FeatureOptions o, List<String> paths, List<String> wired) {
@@ -610,7 +846,7 @@ class GenRunner {
       ..info('  ${lightCyan.wrap('vgv gen bloc <Name> --feature <f>')}  ${styleDim.wrap('a HydratedBloc + freezed (bloc/event/state)')}')
       ..info('  ${lightCyan.wrap('vgv gen page <Name> --feature <f>')}  ${styleDim.wrap('a TStateless/TStateful page (--stateful, --bloc)')}')
       ..info('  ${lightCyan.wrap('vgv gen usecase <feature>')}          ${styleDim.wrap('domain repository interface + use cases')}')
-      ..info('  ${lightCyan.wrap('vgv gen api <Name> --from api.yaml')} ${styleDim.wrap('freezed models + API client from an OpenAPI spec')}')
+      ..info('  ${lightCyan.wrap('vgv gen api <Name> --from api.yaml')} ${styleDim.wrap('freezed models + a working API client from an OpenAPI spec')}')
       ..info('  ${lightCyan.wrap('vgv gen brick [name]')}               ${styleDim.wrap('render one of your own Mason bricks (see --help)')}')
       ..info('')
       ..info(styleDim.wrap('  Options for feature:'))
