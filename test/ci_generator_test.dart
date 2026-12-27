@@ -5,6 +5,8 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:vgv_cli/core/utils/add_runner.dart';
 import 'package:vgv_cli/core/utils/android_signing.dart';
+import 'package:vgv_cli/core/utils/ci_generator.dart';
+import 'package:vgv_cli/domain/entities/project_config.dart';
 import 'package:yaml/yaml.dart';
 
 const String ci = '.github/workflows/ci.yml';
@@ -167,6 +169,28 @@ void main() {
         expect(iosLanes, contains('ENV["$variable"]'));
         expect(read(deploy), contains('$variable:'));
       }
+    });
+
+    test('strict for new projects, tolerant with existing ones', () async {
+      createProject();
+      await add(<String>['ci']);
+      expect(read(ci), contains('run: flutter analyze --no-fatal-infos'));
+      expect(read(ci), isNot(contains('dart format')));
+
+      createProject();
+      await const CiGenerator().generate(
+        ProjectConfig(
+          projectName: root.path,
+          organizationName: 'com.acme',
+          stateManagement: StateManagementType.bloc,
+          architecture: ArchitectureType.cleanArchitecture,
+        ),
+        flavors: const <Flavor>[Flavor.dev],
+        strict: true,
+      );
+      yaml(ci);
+      expect(read(ci), contains('run: flutter analyze\n'));
+      expect(read(ci), contains('dart format --output=none --set-exit-if-changed'));
     });
 
     test('re-run: refuses when complete, adds deploy once Fastlane exists', () async {

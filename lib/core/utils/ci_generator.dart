@@ -52,11 +52,14 @@ class CiGenerator {
   /// The files are written under `<projectName>/`. Existing ones are kept
   /// unless [force]. [flavors] is what the project really has (empty for a
   /// project without flavors). [flutterVersion] is pinned in the workflows
-  /// when the project has no `.fvmrc`.
+  /// when the project has no `.fvmrc`. [strict] also fails CI on analyzer
+  /// infos and unformatted code: right for a project vgv just created, which
+  /// starts clean, but it would break most existing ones from the first run.
   Future<CiResult> generate(
     ProjectConfig config, {
     required List<Flavor> flavors,
     String? flutterVersion,
+    bool strict = false,
     bool force = false,
   }) async {
     final root = config.projectName;
@@ -72,7 +75,8 @@ class CiGenerator {
 
     final files = <String, String>{
       setupPath: _setupAction(root, flutterVersion),
-      ciPath: _ci(root, flavors, android: android, ios: ios, web: platforms.contains('web')),
+      ciPath: _ci(root, flavors,
+          strict: strict, android: android, ios: ios, web: platforms.contains('web')),
       if (deploy)
         deployPath: _deploy(root, flavors, android: androidLanes, ios: iosLanes),
       guidePath: _guide(flavors, deploy: deploy, android: androidLanes, ios: iosLanes),
@@ -164,6 +168,7 @@ ${codegen.map((c) => '        $c\n').join()}'''}''';
   String _ci(
     String root,
     List<Flavor> flavors, {
+    required bool strict,
     required bool android,
     required bool ios,
     required bool web,
@@ -200,15 +205,25 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-flutter
 
-      # Errors and warnings fail the build; infos are only printed. Drop the
-      # flag once `flutter analyze` is fully clean.
-      - name: Analyze
-        run: flutter analyze --no-fatal-infos
+<<ANALYZE>>
 
       - name: Test
         if: hashFiles('test/**/*_test.dart') != ''
         run: flutter test
-''');
+'''
+        .replaceFirst('<<ANALYZE>>\n', strict ? r'''
+      # Only committed files: generated code is not formatted by hand.
+      - name: Check format
+        run: git ls-files -z '*.dart' | xargs -0 dart format --output=none --set-exit-if-changed
+
+      - name: Analyze
+        run: flutter analyze
+''' : r'''
+      # Errors and warnings fail the build; infos are only printed. Drop the
+      # flag once `flutter analyze` is fully clean.
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+'''));
 
     if (android) {
       buffer.write('''

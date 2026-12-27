@@ -153,6 +153,30 @@ android {
         ..writeAsStringSync('<application android:label="@string/app_name"/>');
     });
 
+    test('warns when Fastlane and the deploy workflow miss the new flavor', () async {
+      for (final path in <String>[
+        'android/fastlane/Fastfile',
+        '.github/workflows/deploy.yml',
+      ]) {
+        File('${dir.path}/$path')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('');
+      }
+      final logger = _RecordingLogger();
+      final original = Directory.current;
+      Directory.current = dir;
+      try {
+        expect(
+            await AddRunner(logger: logger, interactive: false)
+                .run(<String>['flavors', '--flavors', 'staging']),
+            0);
+      } finally {
+        Directory.current = original;
+      }
+      expect(logger.lines.join('\n'),
+          contains('vgv add fastlane --force && vgv add ci --force'));
+    });
+
     test('adds only the missing one, in the same dimension', () async {
       expect(await runAdd(dir, <String>['flavors', '--flavors', 'staging']), 0);
       final gradle = readGradle();
@@ -298,4 +322,13 @@ class _ScriptedLogger extends Logger {
     asked.add(message ?? '');
     return newName ?? (defaultValue?.toString() ?? '');
   }
+}
+
+class _RecordingLogger extends Logger {
+  _RecordingLogger() : super(level: Level.quiet);
+
+  final List<String> lines = <String>[];
+
+  @override
+  void info(String? message, {LogStyle? style}) => lines.add(message ?? '');
 }

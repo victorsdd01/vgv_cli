@@ -272,6 +272,21 @@ class AddRunner {
       ..info('  ${styleDim.wrap('Each main_<flavor>.dart calls your existing main(): ')}')
       ..info('  ${styleDim.wrap('wire your per-flavor config in there.')}')
       ..info('');
+
+    // Both list the flavors they knew when they were generated.
+    final outdated = <String>[
+      if (File(p.join('android', 'fastlane', 'Fastfile')).existsSync() ||
+          File(p.join('ios', 'fastlane', 'Fastfile')).existsSync())
+        'vgv add fastlane --force',
+      if (File(CiGenerator.deployPath).existsSync()) 'vgv add ci --force',
+    ];
+    if (outdated.isNotEmpty) {
+      _logger
+        ..warn('Your deploy setup does not include the new flavor(s) yet. '
+            'Regenerate it (this overwrites your edits to those files):')
+        ..info('    ${lightCyan.wrap(outdated.join(' && '))}')
+        ..info('');
+    }
     return 0;
   }
 

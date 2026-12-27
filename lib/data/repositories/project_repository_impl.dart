@@ -171,6 +171,7 @@ class ProjectRepositoryImpl implements ProjectRepository {
       await const CiGenerator().generate(
         config,
         flavors: config.flavors,
+        strict: true,
         flutterVersion:
             await _toolchain.flutterVersion(workingDirectory: config.projectName),
       );
