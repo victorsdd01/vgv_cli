@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:vgv_cli/core/templates/template_generator.dart';
 import 'package:vgv_cli/core/utils/flavor_icon_generator.dart';
+import 'package:vgv_cli/core/utils/launch_config.dart';
 import 'package:path/path.dart' as path;
 import '../../core/templates/dependency_versions.dart';
 import '../../domain/entities/project_config.dart';
@@ -27,14 +28,6 @@ abstract class FileSystemDataSource {
   Future<void> configureFlavors(ProjectConfig config);
 }
 
-/// Renders a `name: <constraint>` pubspec entry from the canonical version
-/// table, so the pinned versions live in exactly one place
-/// (`core/templates/dependency_versions.dart`) and `vgv deps` can audit them.
-String _pinned(String name) {
-  final constraint = kAllPinnedVersions[name];
-  return constraint == null ? name : '$name: $constraint';
-}
-
 /// Implementation of FileSystemDataSource
 class FileSystemDataSourceImpl implements FileSystemDataSource {
 
@@ -49,6 +42,11 @@ class FileSystemDataSourceImpl implements FileSystemDataSource {
     }
 
     String pubspecContent = pubspecFile.readAsStringSync();
+
+    // `flutter create` wrote the toolchain's Dart SDK into `environment:`;
+    // the pins have to match it (see `pinsForPubspec`).
+    final pins = pinsForPubspec(pubspecContent);
+    String pinned(String name) => pubspecEntry(pins, name);
     
     // Build dependencies list
     final dependencies = <String>[];
@@ -57,73 +55,77 @@ class FileSystemDataSourceImpl implements FileSystemDataSource {
     switch (stateManagement) {
       case StateManagementType.bloc:
         dependencies.addAll([
-          _pinned('flutter_bloc'),
-          _pinned('hydrated_bloc'),
-          _pinned('replay_bloc'),
-          _pinned('bloc_concurrency'),
-          _pinned('dartz'),
-          _pinned('path_provider'),
-          _pinned('path'),
-          _pinned('package_info_plus'),
-          _pinned('equatable'),
-          _pinned('get_it'),
-          _pinned('dio'),
-          _pinned('flutter_secure_storage'),
-          _pinned('nested'),
-          _pinned('pretty_dio_logger'),
-          _pinned('talker_dio_logger'),
-          _pinned('talker_flutter'),
-          _pinned('flutter_form_builder'),
-          _pinned('form_builder_validators'),
-          _pinned('drift'),
-          _pinned('sqlite3'),
+          pinned('flutter_bloc'),
+          pinned('hydrated_bloc'),
+          pinned('replay_bloc'),
+          pinned('bloc_concurrency'),
+          pinned('dartz'),
+          pinned('path_provider'),
+          pinned('path'),
+          pinned('package_info_plus'),
+          pinned('equatable'),
+          pinned('get_it'),
+          pinned('dio'),
+          pinned('flutter_secure_storage'),
+          pinned('nested'),
+          pinned('pretty_dio_logger'),
+          pinned('talker_dio_logger'),
+          pinned('talker_flutter'),
+          pinned('flutter_form_builder'),
+          pinned('form_builder_validators'),
+          pinned('drift'),
+          pinned('sqlite3'),
         ]);
         
         if (includeFreezed) {
           dependencies.addAll([
-            _pinned('json_annotation'),
-            _pinned('freezed_annotation'),
+            pinned('json_annotation'),
+            pinned('freezed_annotation'),
           ]);
         }
         break;
       case StateManagementType.provider:
         dependencies.addAll([
-          _pinned('provider'),
-          _pinned('get_it'),
+          pinned('provider'),
+          pinned('get_it'),
         ]);
         
         // Always add Freezed for non-BLoC state management
         dependencies.addAll([
-          _pinned('json_annotation'),
-          _pinned('freezed_annotation'),
-          _pinned('freezed'),
+          pinned('json_annotation'),
+          pinned('freezed_annotation'),
+          pinned('freezed'),
         ]);
         break;
       case StateManagementType.none:
         // Always add Freezed for non-BLoC state management
         dependencies.addAll([
-          _pinned('json_annotation'),
-          _pinned('freezed_annotation'),
-          _pinned('freezed'),
+          pinned('json_annotation'),
+          pinned('freezed_annotation'),
+          pinned('freezed'),
         ]);
         break;
     }
 
     // Add Go Router dependency if requested
     if (includeGoRouter && !dependencies.any((d) => d.startsWith('go_router:'))) {
-      dependencies.add(_pinned('go_router'));
+      dependencies.add(pinned('go_router'));
     }
 
     // Always add get_it for dependency injection
     if (!dependencies.any((d) => d.startsWith('get_it:'))) {
-      dependencies.add(_pinned('get_it'));
+      dependencies.add(pinned('get_it'));
     }
 
     // Add Clean Architecture dependencies if requested
     if (includeCleanArchitecture) {
       if (!dependencies.any((d) => d.startsWith('equatable:'))) {
-        dependencies.add(_pinned('equatable'));
+        dependencies.add(pinned('equatable'));
       }
+    }
+
+    if (pins.containsKey('material_ui')) {
+      dependencies.add(pinned('material_ui'));
     }
 
     // Add internationalization dependencies
@@ -139,22 +141,22 @@ class FileSystemDataSourceImpl implements FileSystemDataSource {
     // Always add Freezed dev dependencies for Provider/None or when Freezed is selected
     if (includeFreezed || stateManagement == StateManagementType.provider || stateManagement == StateManagementType.none) {
       devDependencies.addAll([
-        _pinned('freezed'),
-        _pinned('json_serializable'),
-        _pinned('build_runner'),
+        pinned('freezed'),
+        pinned('json_serializable'),
+        pinned('build_runner'),
       ]);
     }
 
     // Add Drift dev dependencies for BLoC
     if (stateManagement == StateManagementType.bloc) {
       devDependencies.addAll([
-        _pinned('drift_dev'),
+        pinned('drift_dev'),
       ]);
     }
 
     // Add internationalization dev dependencies
     devDependencies.addAll([
-      _pinned('intl_utils'),
+      pinned('intl_utils'),
     ]);
 
     // Insert our dependencies right after each section header, preserving the
@@ -162,7 +164,17 @@ class FileSystemDataSourceImpl implements FileSystemDataSource {
     // flutter_test, flutter_lints). The previous approach mis-detected the
     // `flutter:` SDK dependency as the top-level `flutter:` section and pushed
     // the SDK + cupertino_icons under dev_dependencies.
-    final lines = pubspecContent.split('\n');
+    // `flutter create` may already have one of them (`material_ui`, since 3.50),
+    // and a repeated key makes the pubspec invalid: ours replaces it.
+    final added = <String>{
+      for (final dep in <String>[...dependencies, ...devDependencies])
+        if (!dep.startsWith(' ')) dep.split(':').first,
+    };
+    final repeated = RegExp(r'^  ([a-z0-9_]+):[ \t]*\S');
+    final lines = pubspecContent
+        .split('\n')
+        .where((line) => !added.contains(repeated.firstMatch(line)?.group(1)))
+        .toList();
     final newLines = <String>[];
     bool dependenciesAdded = false;
     bool devDependenciesAdded = false;
@@ -1743,31 +1755,8 @@ export 'enums/server_status.dart';
       generatedL10nDir.createSync(recursive: true);
     }
 
-    // Create app_localizations.dart file with correct import
-    final appLocalizationsFile = File(path.join(projectName, 'lib/application/generated/l10n/app_localizations.dart'));
-    appLocalizationsFile.writeAsStringSync(_generateAppLocalizationsContent());
-
     // Note: ARB files are generated by TemplateGenerator from template_contents.dart
     // This ensures a single source of truth for translations
-  }
-
-  String _generateAppLocalizationsContent() {
-    return '''
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
-import '../l10n.dart';
-
-class AppLocalizationsSetup {
-  static final List<Locale> supportedLocales = S.delegate.supportedLocales;
-
-  static final Iterable<LocalizationsDelegate<dynamic>> localizationsDelegates = <LocalizationsDelegate<dynamic>>[
-    S.delegate,
-    GlobalMaterialLocalizations.delegate,
-    GlobalWidgetsLocalizations.delegate,
-    GlobalCupertinoLocalizations.delegate,
-  ];
-}
-''';
   }
 
   @override
@@ -1824,40 +1813,11 @@ class AppLocalizationsSetup {
     settingsJsonFile.writeAsStringSync(settingsContent);
 
     // Create launch.json
-    final launchJsonPath = path.join(projectName, '.vscode', 'launch.json');
-    final launchJsonFile = File(launchJsonPath);
-    
-    final entries = <String>[];
-    for (final flavor in flavors) {
-      for (final mode in const ['debug', 'profile', 'release']) {
-        final suffix = mode == 'debug'
-            ? ''
-            : ' - ${mode[0].toUpperCase()}${mode.substring(1)}';
-        final name = '$projectName (${flavor.displayName})$suffix';
-        // `--flavor` only applies to native mobile targets; web and
-        // Windows/Linux desktop reject it, so omit the arg there.
-        final argsLine = nativeFlavors
-            ? '\n      "args": ["--flavor", "${flavor.flavorName}"],'
-            : '';
-        entries.add('''    {
-      "name": "$name",
-      "request": "launch",
-      "type": "dart",
-      "program": "lib/main_${flavor.entryPoint}.dart",$argsLine
-      "flutterMode": "$mode"
-    }''');
-      }
-    }
-
-    final content = '''{
-  "version": "0.2.0",
-  "configurations": [
-${entries.join(',\n')}
-  ]
-}
-''';
-
-    launchJsonFile.writeAsStringSync(content);
+    File(path.join(projectName, '.vscode', 'launch.json')).writeAsStringSync(
+        const LaunchConfig()
+            .render(projectName, flavors,
+                nativeFlavors: nativeFlavors,
+                macos: Directory(path.join(projectName, 'macos')).existsSync()));
   }
 
   @override
@@ -1973,24 +1933,13 @@ key.properties
     );
   }
 
-  /// Converts a package name into a human friendly app name.
-  /// e.g. `my_awesome_app` -> `My Awesome App`
-  String _humanizeName(String projectName) {
-    return path
-        .basename(projectName)
-        .split(RegExp(r'[_\s]+'))
-        .where((word) => word.isNotEmpty)
-        .map((word) => word[0].toUpperCase() + word.substring(1))
-        .join(' ');
-  }
-
   Future<void> _configureAndroidFlavors(ProjectConfig config) async {
     final androidAppDir =
         Directory(path.join(config.projectName, 'android', 'app'));
     // Android platform was not generated for this project.
     if (!androidAppDir.existsSync()) return;
 
-    final appName = _humanizeName(config.projectName);
+    final appName = config.effectiveAppName;
     final gradleKts = File(path.join(androidAppDir.path, 'build.gradle.kts'));
     final gradleGroovy = File(path.join(androidAppDir.path, 'build.gradle'));
 
@@ -2004,56 +1953,38 @@ key.properties
   }
 
   /// Injects `flavorDimensions` + `productFlavors` into a Kotlin DSL
-  /// (`build.gradle.kts`) `android { }` block, right before `buildTypes`.
+  /// (`build.gradle.kts`) `android { }` block, right before `buildTypes`. When
+  /// the project has product flavors already, only the missing ones are added.
   void _injectKotlinFlavors(
     File gradle,
     List<Flavor> flavors,
     String appName,
   ) {
-    var content = gradle.readAsStringSync();
-    if (content.contains('productFlavors')) return; // idempotent
+    final content = gradle.readAsStringSync();
+    String entry(Flavor flavor, String dimension) => <String>[
+          '        create("${flavor.flavorName}") {',
+          '            dimension = "$dimension"',
+          if (flavor.bundleIdSuffix.isNotEmpty)
+            '            applicationIdSuffix = "${flavor.bundleIdSuffix}"',
+          '            resValue("string", "app_name", ${_gradleResource('$appName${flavor.appNameSuffix}')})',
+          '        }\n',
+        ].join('\n');
 
-    final block = StringBuffer()
-      // resValue(...) requires the resValues build feature, which AGP 8+
-      // disables by default.
-      ..writeln('    buildFeatures {')
-      ..writeln('        resValues = true')
-      ..writeln('    }')
-      ..writeln('    flavorDimensions += "environment"')
-      ..writeln('    productFlavors {');
-    for (final flavor in flavors) {
-      block.writeln('        create("${flavor.flavorName}") {');
-      block.writeln('            dimension = "environment"');
-      if (flavor.bundleIdSuffix.isNotEmpty) {
-        block.writeln(
-          '            applicationIdSuffix = "${flavor.bundleIdSuffix}"',
-        );
-      }
-      block.writeln(
-        '            resValue("string", "app_name", "$appName${flavor.appNameSuffix}")',
-      );
-      block.writeln('        }');
-    }
-    block
-      ..writeln('    }')
-      ..writeln();
-
-    final flavorBlock = block.toString();
-    final anchor = RegExp(r'\n([ \t]*)buildTypes');
-    if (anchor.hasMatch(content)) {
-      content = content.replaceFirstMapped(
-        anchor,
-        (m) => '\n$flavorBlock${m.group(1)}buildTypes',
-      );
-    } else {
-      // Fallback: insert before the final closing brace of the file.
-      final lastBrace = content.lastIndexOf('}');
-      if (lastBrace != -1) {
-        content =
-            '${content.substring(0, lastBrace)}$flavorBlock${content.substring(lastBrace)}';
-      }
-    }
-    gradle.writeAsStringSync(content);
+    gradle.writeAsStringSync(
+      _addMissingFlavors(content, flavors, entry, resValues: 'resValues = true') ??
+          _insertFlavorBlock(
+            content,
+            // resValue(...) requires the resValues build feature, which AGP 8+
+            // disables by default.
+            '    buildFeatures {\n'
+            '        resValues = true\n'
+            '    }\n'
+            '    flavorDimensions += "environment"\n'
+            '    productFlavors {\n'
+            '${flavors.map((f) => entry(f, 'environment')).join()}'
+            '    }\n\n',
+          ),
+    );
   }
 
   /// Injects flavors into a Groovy (`build.gradle`) `android { }` block.
@@ -2062,49 +1993,108 @@ key.properties
     List<Flavor> flavors,
     String appName,
   ) {
-    var content = gradle.readAsStringSync();
-    if (content.contains('productFlavors')) return; // idempotent
+    final content = gradle.readAsStringSync();
+    String entry(Flavor flavor, String dimension) => <String>[
+          '        ${flavor.flavorName} {',
+          '            dimension "$dimension"',
+          if (flavor.bundleIdSuffix.isNotEmpty)
+            '            applicationIdSuffix "${flavor.bundleIdSuffix}"',
+          '            resValue "string", "app_name", ${_gradleResource('$appName${flavor.appNameSuffix}')}',
+          '        }\n',
+        ].join('\n');
 
-    final block = StringBuffer()
-      // resValue(...) requires the resValues build feature, which AGP 8+
-      // disables by default.
-      ..writeln('    buildFeatures {')
-      ..writeln('        resValues true')
-      ..writeln('    }')
-      ..writeln('    flavorDimensions "environment"')
-      ..writeln('    productFlavors {');
-    for (final flavor in flavors) {
-      block.writeln('        ${flavor.flavorName} {');
-      block.writeln('            dimension "environment"');
-      if (flavor.bundleIdSuffix.isNotEmpty) {
-        block.writeln(
-          '            applicationIdSuffix "${flavor.bundleIdSuffix}"',
-        );
-      }
-      block.writeln(
-        '            resValue "string", "app_name", "$appName${flavor.appNameSuffix}"',
-      );
-      block.writeln('        }');
+    gradle.writeAsStringSync(
+      _addMissingFlavors(content, flavors, entry, resValues: 'resValues true') ??
+          _insertFlavorBlock(
+            content,
+            // resValue(...) requires the resValues build feature, which AGP 8+
+            // disables by default.
+            '    buildFeatures {\n'
+            '        resValues true\n'
+            '    }\n'
+            '    flavorDimensions "environment"\n'
+            '    productFlavors {\n'
+            '${flavors.map((f) => entry(f, 'environment')).join()}'
+            '    }\n\n',
+          ),
+    );
+  }
+
+  static final RegExp _productFlavors =
+      RegExp(r'^([ \t]*)productFlavors\s*\{', multiLine: true);
+
+  /// Adds the flavors that the existing `productFlavors { }` block lacks, in
+  /// the dimension it already uses. Null when there is no such block.
+  String? _addMissingFlavors(
+    String content,
+    List<Flavor> flavors,
+    String Function(Flavor flavor, String dimension) entry, {
+    required String resValues,
+  }) {
+    final start = _productFlavors.firstMatch(content);
+    if (start == null) return null;
+    var depth = 1;
+    var end = start.end; // one past the closing brace, after the loop
+    for (; end < content.length && depth > 0; end++) {
+      if (content[end] == '{') depth++;
+      if (content[end] == '}') depth--;
     }
-    block
-      ..writeln('    }')
-      ..writeln();
+    if (depth > 0) return content; // unbalanced: not something to edit blindly
+    final block = content.substring(start.end, end - 1);
+    // `create("dev") {` (Kotlin DSL) or `dev {` (Groovy).
+    final missing = flavors
+        .where((f) => !RegExp(
+              '(?:create\\(\\s*["\']|^\\s*)${f.flavorName}["\'\\s)]*\\{',
+              multiLine: true,
+            ).hasMatch(block))
+        .toList();
+    if (missing.isEmpty) return content;
 
-    final flavorBlock = block.toString();
+    final dimension = RegExp('\\bdimension\\s*=?\\s*["\']([^"\']+)["\']')
+            .firstMatch(block)
+            ?.group(1) ??
+        'environment';
+    final indent = start.group(1)!;
+    // The new entries name the app with resValue(…), off by default in AGP 8+.
+    final feature = content.contains('resValues')
+        ? ''
+        : '${indent}buildFeatures {\n$indent    $resValues\n$indent}\n';
+    return '${content.substring(0, start.start)}$feature'
+        '${content.substring(start.start, start.end)}'
+        '${block.trimRight()}\n'
+        '${missing.map((f) => entry(f, dimension)).join()}'
+        '$indent${content.substring(end - 1)}';
+  }
+
+  /// Inserts [flavorBlock] right before `buildTypes`.
+  String _insertFlavorBlock(String content, String flavorBlock) {
     final anchor = RegExp(r'\n([ \t]*)buildTypes');
     if (anchor.hasMatch(content)) {
-      content = content.replaceFirstMapped(
+      return content.replaceFirstMapped(
         anchor,
         (m) => '\n$flavorBlock${m.group(1)}buildTypes',
       );
-    } else {
-      final lastBrace = content.lastIndexOf('}');
-      if (lastBrace != -1) {
-        content =
-            '${content.substring(0, lastBrace)}$flavorBlock${content.substring(lastBrace)}';
-      }
     }
-    gradle.writeAsStringSync(content);
+    // Fallback: insert before the final closing brace of the file.
+    final lastBrace = content.lastIndexOf('}');
+    if (lastBrace == -1) return content;
+    return '${content.substring(0, lastBrace)}$flavorBlock${content.substring(lastBrace)}';
+  }
+
+  /// [value] as a double-quoted Gradle literal (Kotlin or Groovy) holding an
+  /// Android string resource. Two layers of escaping: aapt fails on a bare `'`,
+  /// and both languages interpolate `$`.
+  String _gradleResource(String value) {
+    var resource = value
+        .replaceAll(r'\', r'\\')
+        .replaceAll("'", r"\'")
+        .replaceAll('"', r'\"');
+    if (resource.startsWith(RegExp('[@?]'))) resource = '\\$resource';
+    final literal = resource
+        .replaceAll(r'\', r'\\')
+        .replaceAll('"', r'\"')
+        .replaceAll(r'$', r'\$');
+    return '"$literal"';
   }
 
   /// Points the AndroidManifest label to the per-flavor `app_name` resource.
@@ -2140,15 +2130,22 @@ key.properties
     _patchIosInfoPlistDisplayName(iosDir);
 
     var pbx = pbxFile.readAsStringSync();
-    final firstFlavor = config.flavors.first.flavorName;
-    if (pbx.contains('/* Debug-$firstFlavor */')) return; // idempotent
+    // Idempotent: a project that has some of them only gets the missing ones.
+    final flavors = config.flavors
+        .where((f) => !pbx.contains('/* Debug-${f.flavorName} */'))
+        .toList();
+    if (flavors.isEmpty) return;
 
-    final appName = _humanizeName(config.projectName);
+    final appName = config.effectiveAppName;
     final baseBundleId = _iosBaseBundleId(pbx) ??
         '${config.organizationName}.${config.projectName}';
     const buildTypes = ['Debug', 'Release', 'Profile'];
 
-    var seed = 0;
+    // Continue after the ids of the flavors a previous run added.
+    var seed = RegExp(r'\bFF([0-9A-F]{22})\b')
+        .allMatches(pbx)
+        .map((m) => int.tryParse(m.group(1)!, radix: 16) ?? -1)
+        .fold<int>(0, (next, id) => id >= next ? id + 1 : next);
     String nextId() => _pbxId(seed++);
 
     // 1) Create xcconfig files + PBXFileReference / group entries.
@@ -2156,7 +2153,7 @@ key.properties
     final xcconfigRefIds = <String, String>{}; // "Debug-dev" -> fileRef id
     final fileRefLines = <String>[];
     final groupChildLines = <String>[];
-    for (final flavor in config.flavors) {
+    for (final flavor in flavors) {
       for (final buildType in buildTypes) {
         final cfgName = '$buildType-${flavor.flavorName}';
         File(path.join(flutterDir.path, '$cfgName.xcconfig')).writeAsStringSync(
@@ -2195,7 +2192,9 @@ key.properties
         final block = _xcBuildConfigBlock(pbx, memberId);
         if (block.isEmpty) continue;
         final buildType = _configName(block);
-        for (final flavor in config.flavors) {
+        // Only the stock configurations: not the ones of another flavor.
+        if (!buildTypes.contains(buildType)) continue;
+        for (final flavor in flavors) {
           final newId = nextId();
           final cfgName = '$buildType-${flavor.flavorName}';
           var clone = block
@@ -2250,7 +2249,7 @@ key.properties
       path.join(iosDir.path, 'Runner.xcodeproj', 'xcshareddata', 'xcschemes'),
     );
     schemesDir.createSync(recursive: true);
-    for (final flavor in config.flavors) {
+    for (final flavor in flavors) {
       File(path.join(schemesDir.path, '${flavor.flavorName}.xcscheme'))
           .writeAsStringSync(_iosSchemeContent(flavor.flavorName));
     }
@@ -2332,7 +2331,15 @@ key.properties
     final lower = buildType.toLowerCase();
     return '#include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.$lower-${flavor.flavorName}.xcconfig"\n'
         '#include "Generated.xcconfig"\n'
-        'FLUTTER_TARGET=lib/main_${flavor.entryPoint}.dart\n'
+        // The flavor decides the entry point, whatever Generated.xcconfig has
+        // left from another run: a prod archive must never ship main_dev. The
+        // exception are targets outside lib/, such as integration tests. The
+        // name of the target's folder picks the variable; if there is none, it
+        // keeps the target.
+        'VGV_ENTRY_lib=lib/main_${flavor.entryPoint}.dart\n'
+        'VGV_ENTRY_=lib/main_${flavor.entryPoint}.dart\n'
+        r'FLUTTER_TARGET=$(VGV_ENTRY_$(inherited:dir:standardizepath:file:c99extidentifier):default=$(inherited))'
+        '\n'
         'ASSETCATALOG_COMPILER_APPICON_NAME=${FlavorIconGenerator.iosAppIconName(flavor)}\n'
         'PRODUCT_BUNDLE_IDENTIFIER=${flavor.bundleId(baseBundleId)}\n'
         'BUNDLE_DISPLAY_NAME=$appName${flavor.appNameSuffix}\n';

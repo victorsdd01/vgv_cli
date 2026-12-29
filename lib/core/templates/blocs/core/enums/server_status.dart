@@ -1,6 +1,6 @@
 enum ServerStatus {
   none,
-  conection_refused,
+  connectionRefused,
   available,
   unavailable;
 }

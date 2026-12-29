@@ -1,3 +1,6 @@
+import '../../core/templates/dependency_versions.dart';
+import '../../core/utils/dart_names.dart';
+
 /// Represents the configuration for a Flutter project
 class ProjectConfig {
   final String projectName;
@@ -25,6 +28,10 @@ class ProjectConfig {
   /// Whether to scaffold lefthook git hooks (pre-commit: format/analyze/test).
   final bool includeLefthook;
 
+  /// Whether to scaffold GitHub Actions (CI, plus a deploy workflow when
+  /// Fastlane is included).
+  final bool includeCi;
+
   /// Brand seed color as a 6-digit hex (no leading #), e.g. `4B60AA`. When set,
   /// the generated Material 3 theme uses `ColorScheme.fromSeed` with it. Null =
   /// keep the default blue.
@@ -41,13 +48,18 @@ class ProjectConfig {
   /// (window_manager). Only meaningful for desktop targets.
   final bool desktopWindow;
 
+  /// Flutter version to create the project with and pin it to, through FVM.
+  /// Null = whatever `flutter` runs here.
+  final String? flutterVersion;
+
   /// AI agents to generate a coding-rules file for (BLoC+freezed,
-  /// TStateless/TStatefull, no setState, Clean Architecture…). Empty = none.
+  /// TStateless/TStateful, no setState, Clean Architecture…). Empty = none.
   final List<AiAgent> aiAgents;
 
   const ProjectConfig({
     required this.projectName,
     required this.organizationName,
+    this.appName,
     required this.stateManagement,
     required this.architecture,
     this.includeGoRouter = false,
@@ -62,8 +74,10 @@ class ProjectConfig {
     this.flavors = const [Flavor.dev, Flavor.staging, Flavor.production],
     this.includeFastlane = false,
     this.includeLefthook = false,
+    this.includeCi = false,
     this.seedColorHex,
     this.iconMasterPath,
+    this.flutterVersion,
     this.includeSplash = false,
     this.desktopWindow = false,
     this.aiAgents = const [],
@@ -80,6 +94,26 @@ class ProjectConfig {
   /// desktop do not support `flutter run --flavor`.
   bool get usesNativeFlavors => platforms.contains(PlatformType.mobile);
 
+  /// Display name shown under the launcher icon, before the per-flavor
+  /// suffix. Null means "derive it from [projectName]", which is what
+  /// creating a project does; `vgv add flavors` sets it so an existing app
+  /// keeps the name it already has.
+  final String? appName;
+
+  /// The display name to write, humanizing [projectName] when none was given
+  /// (`my_awesome_app` -> `My Awesome App`).
+  String get effectiveAppName {
+    final given = appName?.trim();
+    if (given != null && given.isNotEmpty) return given;
+    return projectName
+        .split(RegExp(r'[/\\]'))
+        .last
+        .split(RegExp(r'[_\s]+'))
+        .where((String w) => w.isNotEmpty)
+        .map((String w) => w[0].toUpperCase() + w.substring(1))
+        .join(' ');
+  }
+
   /// Production base bundle id (`flutter create` appends the project name to
   /// `--org`). If the org already ends with the project name we avoid the
   /// duplicated tail — e.g. org `com.test2` + project `test2` → `com.test2`,
@@ -88,6 +122,60 @@ class ProjectConfig {
       ? organizationName
       : '$organizationName.$projectName';
 
+  /// Production base bundle id of the **iOS/macOS** app, as `flutter create`
+  /// builds it: Apple ids cannot contain `_`, so Flutter camelCases the
+  /// project name and drops any other disallowed character
+  /// (`com.acme` + `my_app` → `com.acme.myApp`). Equal to [baseBundleId]
+  /// unless the name (or org) has an underscore.
+  String get appleBaseBundleId {
+    // Mirrors flutter_tools' CreateBase.createUTIIdentifier + camelCase.
+    var name = projectName;
+    var index = name.indexOf('_');
+    while (index != -1 && index < name.length - 2) {
+      name = name.substring(0, index) +
+          name.substring(index + 1, index + 2).toUpperCase() +
+          name.substring(index + 2);
+      index = name.indexOf('_');
+    }
+    final identifier = '$organizationForCreate.$name'
+        .replaceAll(RegExp(r'[^a-zA-Z0-9\-\.\u0080-\uffff]+'), '');
+    final segments =
+        identifier.split('.').where((String s) => s.isNotEmpty).toList();
+    while (segments.length < 2) {
+      segments.add('untitled');
+    }
+    return segments.join('.');
+  }
+
+  /// The platform folders `flutter create` generates for this config, in its
+  /// `--platforms` vocabulary (`android`, `ios`, `web`, `windows`, `macos`,
+  /// `linux`), honoring Android/iOS-only and custom desktop choices.
+  Set<String> get flutterPlatforms {
+    final custom = desktopPlatform == DesktopPlatform.custom
+        ? customDesktopPlatforms
+        : null;
+    bool desktop(DesktopPlatform only, bool Function(CustomDesktopPlatforms) pick) =>
+        platforms.contains(PlatformType.desktop) &&
+        (custom != null
+            ? pick(custom)
+            : desktopPlatform == only || desktopPlatform == DesktopPlatform.all);
+    return <String>{
+      if (platforms.contains(PlatformType.mobile) &&
+          mobilePlatform != MobilePlatform.ios)
+        'android',
+      if (includesIos) 'ios',
+      if (platforms.contains(PlatformType.web)) 'web',
+      if (desktop(DesktopPlatform.windows, (c) => c.windows)) 'windows',
+      if (desktop(DesktopPlatform.macos, (c) => c.macos)) 'macos',
+      if (desktop(DesktopPlatform.linux, (c) => c.linux)) 'linux',
+    };
+  }
+
+  /// Whether an iOS app is generated (and therefore [appleBaseBundleId] used).
+  bool get includesIos =>
+      platforms.contains(PlatformType.mobile) &&
+      mobilePlatform != MobilePlatform.android;
+
   /// The value to pass to `flutter create --org` so the resulting
   /// applicationId/bundleId equals [baseBundleId] (flutter appends the project
   /// name, so we strip the trailing `.<projectName>`).
@@ -95,21 +183,69 @@ class ProjectConfig {
       baseBundleId.substring(0, baseBundleId.length - projectName.length - 1);
 
   /// Validates project name format
-  static bool isValidProjectName(String name) {
-    return RegExp(r'^[a-z][a-z0-9_]*$').hasMatch(name);
+  static bool isValidProjectName(String name) => projectNameProblem(name) == null;
+
+  /// Why [name] cannot be the project name, or null when it can.
+  static String? projectNameProblem(String name) {
+    if (!RegExp(r'^[a-z][a-z0-9_]*$').hasMatch(name)) {
+      return 'It must start with a lowercase letter and only use a-z, 0-9 and _.';
+    }
+    if (dartReservedWords.contains(name)) {
+      return '"$name" is a reserved word in Dart.';
+    }
+    // pub cannot resolve a package that depends on one with its own name.
+    if (_flutterPackages.contains(name) || kAllPinnedVersions.containsKey(name)) {
+      return 'The project uses a package called "$name", and a package cannot '
+          'depend on itself.';
+    }
+    return null;
   }
+
+  /// Packages every Flutter app gets through the SDK, besides the pinned ones.
+  static const Set<String> _flutterPackages = <String>{
+    'async', 'bloc', 'characters', 'clock', 'collection', 'cupertino_icons',
+    'fake_async', 'flutter', 'flutter_lints', 'flutter_localizations',
+    'flutter_test', 'intl', 'lints', 'matcher', 'meta', 'sky_engine',
+    'stack_trace', 'test_api', 'vector_math',
+  };
 
   /// Validates organization name format: dot-separated segments, each starting
   /// with a letter (e.g. `com.example`). Rejects consecutive/trailing dots,
   /// which would produce an invalid applicationId/bundleId.
-  static bool isValidOrganizationName(String name) {
-    if (name.length < 2) return false;
-    return RegExp(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$').hasMatch(name);
+  static bool isValidOrganizationName(String name) =>
+      organizationProblem(name) == null;
+
+  /// Why [name] cannot be the organization, or null when it can.
+  static String? organizationProblem(String name) {
+    if (name.length < 2 ||
+        !RegExp(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$').hasMatch(name)) {
+      return 'It must be lowercase words separated by dots, without hyphens '
+          '(e.g. com.example).';
+    }
+    final reserved = name.split('.').where(_androidKeywords.contains);
+    if (reserved.isNotEmpty) {
+      return '"${reserved.first}" is a Java/Kotlin keyword, so Android cannot '
+          'use it in a package name.';
+    }
+    return null;
   }
+
+  /// Java keywords (AGP rejects the namespace) and the Kotlin ones `flutter
+  /// create` does not escape in MainActivity.kt (it does for in, is and when).
+  static const Set<String> _androidKeywords = <String>{
+    'abstract', 'assert', 'boolean', 'break', 'byte', 'case', 'catch', 'char',
+    'class', 'const', 'continue', 'default', 'do', 'double', 'else', 'enum',
+    'extends', 'false', 'final', 'finally', 'float', 'for', 'goto', 'if',
+    'implements', 'import', 'instanceof', 'int', 'interface', 'long', 'native',
+    'new', 'null', 'package', 'private', 'protected', 'public', 'return',
+    'short', 'static', 'strictfp', 'super', 'switch', 'synchronized', 'this',
+    'throw', 'throws', 'transient', 'true', 'try', 'void', 'volatile', 'while',
+    'as', 'fun', 'object', 'typealias', 'val', 'var',
+  };
 
   @override
   String toString() {
-    return 'ProjectConfig(projectName: $projectName, organizationName: $organizationName, stateManagement: $stateManagement, architecture: $architecture, includeGoRouter: $includeGoRouter, includeLinterRules: $includeLinterRules, includeFreezed: $includeFreezed, platforms: $platforms, mobilePlatform: $mobilePlatform, desktopPlatform: $desktopPlatform, customDesktopPlatforms: $customDesktopPlatforms, outputDirectory: $outputDirectory, skipGitInit: $skipGitInit, flavors: $flavors, includeFastlane: $includeFastlane, includeLefthook: $includeLefthook, seedColorHex: $seedColorHex, iconMasterPath: $iconMasterPath, includeSplash: $includeSplash, desktopWindow: $desktopWindow, aiAgents: $aiAgents)';
+    return 'ProjectConfig(projectName: $projectName, organizationName: $organizationName, stateManagement: $stateManagement, architecture: $architecture, includeGoRouter: $includeGoRouter, includeLinterRules: $includeLinterRules, includeFreezed: $includeFreezed, platforms: $platforms, mobilePlatform: $mobilePlatform, desktopPlatform: $desktopPlatform, customDesktopPlatforms: $customDesktopPlatforms, outputDirectory: $outputDirectory, skipGitInit: $skipGitInit, flavors: $flavors, includeFastlane: $includeFastlane, includeLefthook: $includeLefthook, includeCi: $includeCi, seedColorHex: $seedColorHex, iconMasterPath: $iconMasterPath, includeSplash: $includeSplash, desktopWindow: $desktopWindow, aiAgents: $aiAgents)';
   }
 
   @override
@@ -132,6 +268,7 @@ class ProjectConfig {
         other.flavors == flavors &&
         other.includeFastlane == includeFastlane &&
         other.includeLefthook == includeLefthook &&
+        other.includeCi == includeCi &&
         other.seedColorHex == seedColorHex &&
         other.iconMasterPath == iconMasterPath &&
         other.includeSplash == includeSplash &&
@@ -157,6 +294,7 @@ class ProjectConfig {
         flavors.hashCode ^
         includeFastlane.hashCode ^
         includeLefthook.hashCode ^
+        includeCi.hashCode ^
         seedColorHex.hashCode ^
         iconMasterPath.hashCode ^
         includeSplash.hashCode ^
@@ -272,6 +410,73 @@ class CustomDesktopPlatforms {
     if (linux) platforms.add('linux');
     return platforms;
   }
+}
+
+/// A concrete choice of platforms, in the vocabulary of
+/// `flutter create --platforms`.
+class PlatformSelection {
+  const PlatformSelection._(this.names);
+
+  /// Parses `android,ios,web`, plus the groups `mobile`, `desktop` and `all`.
+  /// Throws a [FormatException] naming the first token it does not know.
+  factory PlatformSelection.parse(Iterable<String> tokens) {
+    const groups = <String, List<String>>{
+      'mobile': <String>['android', 'ios'],
+      'desktop': <String>['windows', 'macos', 'linux'],
+      'all': available,
+    };
+    final names = <String>{};
+    for (final raw in tokens) {
+      final token = raw.trim().toLowerCase();
+      if (token.isEmpty) continue;
+      final group = groups[token];
+      if (group == null && !available.contains(token)) {
+        throw FormatException('Unknown platform "$token". Valid values: '
+            '${available.join(', ')}, mobile, desktop, all.');
+      }
+      names.addAll(group ?? <String>[token]);
+    }
+    if (names.isEmpty) throw const FormatException('No platforms given.');
+    return PlatformSelection._(names);
+  }
+
+  static const List<String> available = <String>[
+    'android', 'ios', 'web', 'windows', 'macos', 'linux',
+  ];
+
+  /// What `vgv -q` creates when nothing is said.
+  static const PlatformSelection defaults =
+      PlatformSelection._(<String>{'android', 'ios', 'web'});
+
+  final Set<String> names;
+
+  bool get _mobile => names.contains('android') || names.contains('ios');
+  bool get _desktop =>
+      names.contains('windows') || names.contains('macos') || names.contains('linux');
+
+  List<PlatformType> get types => <PlatformType>[
+        if (_mobile) PlatformType.mobile,
+        if (names.contains('web')) PlatformType.web,
+        if (_desktop) PlatformType.desktop,
+      ];
+
+  MobilePlatform get mobilePlatform => !names.contains('ios') && _mobile
+      ? MobilePlatform.android
+      : (!names.contains('android') && _mobile
+          ? MobilePlatform.ios
+          : MobilePlatform.both);
+
+  /// Null without desktop platforms.
+  CustomDesktopPlatforms? get desktopPlatforms => _desktop
+      ? CustomDesktopPlatforms(
+          windows: names.contains('windows'),
+          macos: names.contains('macos'),
+          linux: names.contains('linux'),
+        )
+      : null;
+
+  @override
+  String toString() => available.where(names.contains).join(', ');
 }
 
 /// Enum representing the native build flavors of the generated project.
@@ -415,6 +620,19 @@ enum AiAgent {
       case AiAgent.agentsMd:
         return 'Generic (AGENTS.md)';
     }
+  }
+
+  /// The token used in `--agents` and `vgv.yaml`.
+  String get token => this == AiAgent.agentsMd ? 'agents' : name;
+
+  /// Parses a user-supplied token; null when it matches no agent.
+  static AiAgent? tryParse(String value) {
+    final token = value.trim().toLowerCase();
+    if (token == 'agents.md' || token == 'generic') return AiAgent.agentsMd;
+    for (final agent in AiAgent.values) {
+      if (agent.token == token) return agent;
+    }
+    return null;
   }
 
   /// Path (relative to the project root) of the rules file for this agent.

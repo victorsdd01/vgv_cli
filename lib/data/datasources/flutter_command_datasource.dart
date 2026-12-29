@@ -21,13 +21,20 @@ abstract class FlutterCommandDataSource {
   /// Returns true if localization generation succeeded.
   Future<bool> generateLocalizationFiles(String projectName);
 
-  Future<void> cleanBuildCache(String projectName);
+  /// Resolves the dependencies from scratch. Returns why pub failed, or null.
+  Future<String?> cleanBuildCache(String projectName);
 
   /// Runs `flutter pub get` (used after adding dependencies post-generation).
   Future<void> pubGet(String projectName);
 
   /// Returns true if code generation (build_runner) succeeded.
   Future<bool> runBuildRunner(String projectName);
+
+  /// Runs `dart run <args>` in the project. Returns whether it succeeded.
+  Future<bool> dartRun(String projectName, List<String> args);
+
+  /// Runs `dart format` over the project's own code (best-effort).
+  Future<void> formatCode(String projectName);
 
   Future<void> setupCocoaPods(String projectName, List<PlatformType> platforms);
 }
@@ -112,12 +119,15 @@ class FlutterCommandDataSourceImpl implements FlutterCommandDataSource {
 
     final result = await Process.run(
       _toolchain.executable,
-      _toolchain.flutter(args),
+      _toolchain.flutterUnpinned(args),
       workingDirectory: Directory.current.path,
       runInShell: true,
     );
 
     if (result.exitCode != 0) {
+      // It did not exist before (checked above), and leaving half a project
+      // would make the next try fail with "already exists".
+      if (projectDir.existsSync()) projectDir.deleteSync(recursive: true);
       throw FlutterCommandException(
         'Failed to create Flutter project: ${result.stderr}',
       );
@@ -128,7 +138,7 @@ class FlutterCommandDataSourceImpl implements FlutterCommandDataSource {
   Future<bool> isFlutterInstalled() async {
     try {
       final result = await Process.run(
-          _toolchain.executable, _toolchain.flutter(<String>['--version']),
+          _toolchain.executable, _toolchain.flutterUnpinned(<String>['--version']),
           runInShell: true);
       return result.exitCode == 0;
     } catch (e) {
@@ -167,51 +177,37 @@ class FlutterCommandDataSourceImpl implements FlutterCommandDataSource {
         workingDirectory: projectName,
         runInShell: true,
       );
-      await _fixAppLocalizationsImport(projectName);
       return result.exitCode == 0;
     } catch (_) {
       return false;
     }
   }
 
-  Future<void> _fixAppLocalizationsImport(String projectName) async {
-    try {
-      final appLocalizationsFile = File(p.join(projectName, 'lib', 'application', 'generated', 'l10n', 'app_localizations.dart'));
-      if (appLocalizationsFile.existsSync()) {
-        String content = appLocalizationsFile.readAsStringSync();
-
-        content = content.replaceFirst(
-          "import 'package:flutter_gen/gen_l10n/app_localizations.dart';",
-          "import '../l10n.dart';"
-        );
-
-        appLocalizationsFile.writeAsStringSync(content);
-      }
-    } catch (_) {
-      // Silent: runs during spinner animation
-    }
-  }
-
   @override
-  Future<void> cleanBuildCache(String projectName) async {
+  Future<String?> cleanBuildCache(String projectName) async {
     try {
-      final result = await Process.run(
+      await Process.run(
         _toolchain.executable,
         _toolchain.flutter(<String>['clean']),
         workingDirectory: projectName,
         runInShell: true,
       );
-
-      if (result.exitCode == 0) {
-        await Process.run(
-          _toolchain.executable,
-          _toolchain.flutter(<String>['pub', 'get']),
-          workingDirectory: projectName,
-          runInShell: true,
-        );
-      }
-    } catch (_) {
-      // Silent: runs during spinner animation
+      final get = await Process.run(
+        _toolchain.executable,
+        _toolchain.flutter(<String>['pub', 'get']),
+        workingDirectory: projectName,
+        runInShell: true,
+      );
+      if (get.exitCode == 0) return null;
+      final reason = '${get.stderr}'
+          .split('\n')
+          .map((line) => line.trim())
+          .where((line) => line.isNotEmpty)
+          .take(3)
+          .join(' ');
+      return reason.isEmpty ? 'exit code ${get.exitCode}' : reason;
+    } catch (e) {
+      return '$e';
     }
   }
 
@@ -230,17 +226,39 @@ class FlutterCommandDataSourceImpl implements FlutterCommandDataSource {
   }
 
   @override
-  Future<bool> runBuildRunner(String projectName) async {
+  Future<bool> runBuildRunner(String projectName) =>
+      dartRun(projectName, <String>['build_runner', 'build', '-d']);
+
+  @override
+  Future<bool> dartRun(String projectName, List<String> args) async {
     try {
       final result = await Process.run(
         _toolchain.dartExecutable,
-        _toolchain.dart(<String>['run', 'build_runner', 'build', '-d']),
+        _toolchain.dart(<String>['run', ...args]),
         workingDirectory: projectName,
         runInShell: true,
       );
       return result.exitCode == 0;
     } catch (_) {
       return false;
+    }
+  }
+
+  @override
+  Future<void> formatCode(String projectName) async {
+    final targets = <String>['lib', 'test', 'tool']
+        .where((dir) => Directory(p.join(projectName, dir)).existsSync())
+        .toList();
+    if (targets.isEmpty) return;
+    try {
+      await Process.run(
+        _toolchain.dartExecutable,
+        _toolchain.dart(<String>['format', ...targets]),
+        workingDirectory: projectName,
+        runInShell: true,
+      );
+    } catch (_) {
+      // Cosmetic: never fail generation over formatting.
     }
   }
 
@@ -315,5 +333,5 @@ class FlutterCommandException implements Exception {
   FlutterCommandException(this.message);
 
   @override
-  String toString() => 'FlutterCommandException: $message';
+  String toString() => message;
 }

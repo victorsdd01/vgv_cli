@@ -38,9 +38,19 @@ Future<void> main({AppEnvironment? environment}) async {
 
   FlutterError.onError = (FlutterErrorDetails details) {
     FlutterError.presentError(details);
+    if (AppConfiguration.enableLogging) {
+      TalkerService.instance.handle(details.exception, details.stack);
+    }
   };
 
-  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) => true;
+  // Errors outside the widget tree (a Future nobody awaited, a timer…).
+  // Returning true marks them as handled, so report them or they vanish.
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    FlutterError.reportError(
+      FlutterErrorDetails(exception: error, stack: stack, library: 'uncaught async error'),
+    );
+    return true;
+  };
 
   runApp(
     MultiBlocProvider(

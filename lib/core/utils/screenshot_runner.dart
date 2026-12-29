@@ -5,7 +5,9 @@ import 'package:mason_logger/mason_logger.dart';
 import 'package:path/path.dart' as p;
 
 import '../templates/screenshot_script.dart';
+import 'flutter_toolchain.dart';
 import 'frames_extractor.dart';
+import 'material_ui.dart';
 import 'screenshot_web.dart';
 
 /// Runs `vgv screenshots`: frames raw app screenshots into store-ready
@@ -22,8 +24,12 @@ class ScreenshotRunner {
       return args.isEmpty ? 1 : 0;
     }
     if (args.first == '--init') {
-      _init(args.length > 1 ? args[1] : 'store_screenshots');
-      return 0;
+      final rest = args.sublist(1);
+      final dir = rest.where((a) => !a.startsWith('-'));
+      return _init(
+        dir.isEmpty ? 'store_screenshots' : dir.first,
+        force: rest.contains('--force') || rest.contains('-f'),
+      );
     }
     if (args.first == 'capture') {
       return _capture(args.sublist(1));
@@ -40,6 +46,22 @@ class ScreenshotRunner {
       _logger
         ..err('Manifest not found: $manifest')
         ..info(styleDim.wrap('  Create one with: vgv screenshots --init'));
+      return 1;
+    }
+
+    final List<String> missing;
+    try {
+      missing = missingImages(File(manifest));
+    } on FormatException catch (e) {
+      _logger.err('$manifest is not a valid manifest: ${e.message}');
+      return 1;
+    }
+    if (missing.isNotEmpty) {
+      _logger.err('These images are in the manifest but not on disk:');
+      for (final path in missing) {
+        _logger.err('  $path');
+      }
+      _logger.info(styleDim.wrap('  Paths are relative to the folder of the manifest.'));
       return 1;
     }
 
@@ -83,6 +105,22 @@ class ScreenshotRunner {
     return result.exitCode;
   }
 
+  /// The `src`/`src2` images of [manifest] that do not exist, as written in it.
+  /// Throws a [FormatException] when it is not a JSON list of items.
+  static List<String> missingImages(File manifest) {
+    final items = jsonDecode(manifest.readAsStringSync());
+    if (items is! List || !items.every((i) => i is Map)) {
+      throw const FormatException('expected a list of { ... } items');
+    }
+    return <String>{
+      for (final item in items.cast<Map<dynamic, dynamic>>())
+        for (final key in const <String>['src', 'src2'])
+          if (item[key] is String &&
+              !File(p.join(manifest.parent.path, item[key] as String)).existsSync())
+            item[key] as String,
+    }.toList();
+  }
+
   /// `vgv screenshots capture` — scaffold/run a golden harness that renders
   /// the app's own screens to raw PNGs (which then feed the framing manifest).
   Future<int> _capture(List<String> args) async {
@@ -94,7 +132,9 @@ class ScreenshotRunner {
         return 1;
       }
       (file..parent.createSync(recursive: true))
-          .writeAsStringSync(_captureHarness());
+          .writeAsStringSync(MaterialUi.usedBy('.')
+              ? MaterialUi.toPackageSource(_captureHarness())
+              : _captureHarness());
       _logger
         ..info('')
         ..info(green.wrap('  Scaffolded $harnessPath')!)
@@ -110,13 +150,16 @@ class ScreenshotRunner {
       _logger.err('Test harness not found: $testPath');
       return 1;
     }
-    if (!await _has('flutter')) {
-      _logger.err('flutter was not found on your PATH.');
+    // Honor an FVM pin so the goldens render with the project's own SDK.
+    final toolchain = await FlutterToolchain.resolve();
+    if (!await _has(toolchain.executable)) {
+      _logger.err('${toolchain.executable} was not found on your PATH.');
       return 1;
     }
-    _logger.info(styleBold.wrap(lightCyan.wrap('  📸 Capturing raw screens (flutter test --update-goldens)…'))!);
+    _logger.info(styleBold.wrap(lightCyan.wrap('  📸 Capturing raw screens (${toolchain.hintPrefix}flutter test --update-goldens)…'))!);
     final result = await Process.run(
-        'flutter', <String>['test', '--update-goldens', testPath],
+        toolchain.executable,
+        toolchain.flutter(<String>['test', '--update-goldens', testPath]),
         runInShell: true);
     if (result.exitCode == 0) {
       _logger
@@ -190,10 +233,17 @@ void main() {
     }
   }
 
-  void _init(String dir) {
+  int _init(String dir, {required bool force}) {
+    final manifest = File(p.join(dir, 'manifest.json'));
+    // It holds the texts the user wrote.
+    if (manifest.existsSync() && !force) {
+      _logger
+        ..err('${manifest.path} already exists.')
+        ..info(styleDim.wrap('  Re-run with --force to replace it.'));
+      return 1;
+    }
     Directory(p.join(dir, 'raw')).createSync(recursive: true);
     Directory(p.join(dir, 'out')).createSync(recursive: true);
-    final manifest = File(p.join(dir, 'manifest.json'));
     manifest.writeAsStringSync('''[
   {
     "device": "iphone",
@@ -277,6 +327,7 @@ Requires Python 3 + Pillow (`python3 -m pip install --user pillow`).
       ..info('')
       ..info('  Then: ${lightCyan.wrap('vgv screenshots $dir/manifest.json')}')
       ..info('');
+    return 0;
   }
 
   void _usage() {

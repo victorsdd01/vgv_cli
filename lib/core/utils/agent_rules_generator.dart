@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:path/path.dart' as path;
 import '../../domain/entities/project_config.dart';
+import 'material_ui.dart';
 
 /// Writes an AI-agent rules file (same content, per-agent filename) capturing
 /// the project's conventions so any agent follows the vgv_cli pattern.
@@ -43,16 +44,18 @@ datasource.
 
 ## Widgets — use the provided base classes
 - ❌ Do **not** extend `StatelessWidget` / `StatefulWidget` directly.
-- ✅ Extend **`TStateless`** / **`TStatefull`** (in `lib/core/states/`). They
-  give you a ready `bodyWidget(BuildContext context, ThemeData theme, S translation)`
+- ✅ Extend **`TStateless<Bloc>`** / **`TStateful<Page, Bloc>`** (in
+  `lib/core/states/`; use `Null` as the type when there is no bloc). They give
+  you a ready `bodyWidget(BuildContext context, ThemeData theme, S translation)`
   so theme and translations are always in scope:
 
 ```dart
-class ProfileView extends TStateless {
+class ProfileView extends TStateless<ProfileBloc> {
   const ProfileView({super.key});
 
   @override
-  Bloc? get bloc => null; // or the feature's BLoC
+  ProfileBloc get bloc => Injector.get<ProfileBloc>();
+  // Without a bloc: TStateless<Null> and `Null get bloc => null;`
 
   @override
   Widget bodyWidget(BuildContext context, ThemeData theme, S translation) {
@@ -66,7 +69,11 @@ class ProfileView extends TStateless {
 - **Model** (`data/models/`): `@freezed` with `@JsonKey`, owning
   `fromJson`/`toJson` **and** `fromEntity`/`toEntity`.
 
-## Internationalization
+${MaterialUi.usedBy(config.projectName) ? '''## Material
+- Import `package:material_ui/material_ui.dart`, never
+  `package:flutter/material.dart`: they are different types and do not mix.
+
+''' : ''}## Internationalization
 - Use **intl_utils**: never hardcode user-facing strings. Access via
   `S.of(context)` (the `translation` param in `bodyWidget`). Add keys to the
   `.arb` files and run codegen.

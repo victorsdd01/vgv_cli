@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:path/path.dart' as path;
 import '../../domain/entities/project_config.dart';
+import 'android_signing.dart';
 
 /// Scaffolds a full Fastlane setup (Gemfile + Android/iOS lanes + store
 /// metadata + a fastlane-config.md guide) for mobile projects, using the
@@ -8,24 +9,34 @@ import '../../domain/entities/project_config.dart';
 class FastlaneGenerator {
   const FastlaneGenerator();
 
-  Future<void> generate(ProjectConfig config) async {
+  /// [androidBaseId] / [iosBaseId] override the ids derived from [config]
+  /// (`vgv add fastlane` reads them from an existing project instead).
+  Future<void> generate(
+    ProjectConfig config, {
+    String? androidBaseId,
+    String? iosBaseId,
+  }) async {
     if (!config.includeFastlane || !config.usesNativeFlavors) return;
 
     final root = config.projectName;
     final appName = _humanize(config.projectName);
-    final baseId = config.baseBundleId;
+    final baseId = androidBaseId ?? config.baseBundleId;
+    final appleId = iosBaseId ?? config.appleBaseBundleId;
 
     _write(path.join(root, 'Gemfile'), _gemfile());
 
     if (Directory(path.join(root, 'android')).existsSync()) {
       _writeAndroid(root, config, appName, baseId);
+      // The Play Store rejects the debug key flutter signs releases with.
+      const AndroidSigning().configure(root);
     }
     if (Directory(path.join(root, 'ios')).existsSync()) {
-      _writeIos(root, config, appName, baseId);
+      // Not baseId: iOS ids cannot contain `_`, so flutter camelCases them.
+      _writeIos(root, config, appName, appleId);
     }
 
     _write(path.join(root, 'fastlane-config.md'),
-        _configMd(config, appName, baseId));
+        _configMd(config, appName, baseId, appleId));
     _appendGitignore(root);
   }
 
@@ -159,7 +170,7 @@ eval_gemfile(plugins_path) if File.exist?(plugins_path)
         '# apple_id("your@appleid.com")\n'
         '# itc_team_id("")\n'
         '# team_id("")\n');
-    _write(path.join(fl, 'Fastfile'), _iosFastfile(config));
+    _write(path.join(fl, 'Fastfile'), _iosFastfile(config, baseId));
 
     final md = path.join(fl, 'metadata', 'en-US');
     _write(path.join(md, 'name.txt'), '$appName\n');
@@ -170,26 +181,91 @@ eval_gemfile(plugins_path) if File.exist?(plugins_path)
     _write(path.join(md, 'release_notes.txt'), 'Initial release.\n');
   }
 
-  String _iosFastfile(ProjectConfig config) {
-    // Use the production scheme for the store build by default.
-    final prodScheme = config.flavors.contains(Flavor.production)
+  String _iosFastfile(ProjectConfig config, String baseId) {
+    // Production is the store build, so it is the default flavor.
+    final defaultFlavor = config.flavors.contains(Flavor.production)
         ? Flavor.production.flavorName
         : config.flavors.first.flavorName;
+    final ids = config.flavors
+        .map((f) => '  "${f.flavorName}" => "${f.bundleId(baseId)}",\n')
+        .join();
     return '''default_platform(:ios)
 
+# Flavor (Xcode scheme) => bundle id
+APP_IDS = {
+$ids}.freeze
+'''
+        r'''
+
 platform :ios do
-  desc "Build and upload the $prodScheme flavor to TestFlight"
-  lane :beta do
-    # Requires an App Store Connect API key (see fastlane-config.md).
-    build_app(
+  desc "Build and upload a flavor to TestFlight: fastlane beta flavor:dev"
+  lane :beta do |options|
+    flavor = (options[:flavor] || "<<DEFAULT>>").to_s
+    app_id = APP_IDS[flavor] || UI.user_error!("Unknown flavor '#{flavor}'. Use one of: #{APP_IDS.keys.join(', ')}")
+
+    # With ASC_* set (see fastlane-config.md) uploads use the API key;
+    # otherwise Fastlane asks for your Apple ID.
+    api_key = nil
+    if ENV["ASC_KEY_ID"]
+      api_key = app_store_connect_api_key(
+        key_id: ENV["ASC_KEY_ID"],
+        issuer_id: ENV["ASC_ISSUER_ID"],
+        key_content: ENV["ASC_KEY_CONTENT"]
+      )
+    end
+
+    build_options = {
       workspace: "Runner.xcworkspace",
-      scheme: "$prodScheme",
-      export_method: "app-store",
+      scheme: flavor,
+      configuration: "Release-#{flavor}",
+      export_method: "app-store"
+    }
+    # Your Mac signs with Xcode's settings; a CI machine starts with nothing.
+    if is_ci
+      profile = sign_on_ci(flavor: flavor, app_id: app_id, api_key: api_key)
+      build_options[:export_options] = {
+        method: "app-store",
+        provisioningProfiles: { app_id => profile }
+      }
+    end
+
+    build_app(**build_options)
+    upload_to_testflight(
+      api_key: api_key,
+      app_identifier: app_id,
+      skip_waiting_for_build_processing: true
     )
-    upload_to_testflight(skip_waiting_for_build_processing: true)
+  end
+
+  desc "CI only: temporary keychain, distribution certificate and profile"
+  private_lane :sign_on_ci do |options|
+    setup_ci
+    import_certificate(
+      certificate_path: ENV["IOS_CERTIFICATE_PATH"],
+      certificate_password: ENV["IOS_CERTIFICATE_PASSWORD"],
+      keychain_name: ENV["MATCH_KEYCHAIN_NAME"],
+      keychain_password: ENV["MATCH_KEYCHAIN_PASSWORD"]
+    )
+    # Downloads the App Store profile, creating it the first time.
+    get_provisioning_profile(
+      app_identifier: options[:app_id],
+      api_key: options[:api_key]
+    )
+    profile = lane_context[SharedValues::SIGH_NAME]
+    update_code_signing_settings(
+      use_automatic_signing: false,
+      path: "Runner.xcodeproj",
+      targets: ["Runner"],
+      build_configurations: ["Release-#{options[:flavor]}"],
+      team_id: ENV["IOS_TEAM_ID"],
+      code_sign_identity: "Apple Distribution",
+      profile_name: profile
+    )
+    profile
   end
 end
-''';
+'''
+            .replaceAll('<<DEFAULT>>', defaultFlavor);
   }
 
   // ── docs + gitignore ──────────────────────────────────────────────────────
@@ -233,15 +309,22 @@ vendor/
     }
   }
 
-  String _configMd(ProjectConfig config, String appName, String baseId) {
+  String _configMd(
+    ProjectConfig config,
+    String appName,
+    String baseId,
+    String appleId,
+  ) {
+    final showIos = config.includesIos && appleId != baseId;
     final flavorLines = config.flavors
-        .map((f) => '- **${f.displayName}** → `${f.bundleId(baseId)}` '
+        .map((f) => '- **${f.displayName}** → `${f.bundleId(baseId)}`'
+            '${showIos ? ' (iOS: `${f.bundleId(appleId)}`)' : ''} '
             '(`fastlane android deploy_${f.flavorName}`)')
         .join('\n');
     return '''# Fastlane setup — $appName
 
 The CLI scaffolded Fastlane for this project. Follow these steps to make it
-work. Bundle IDs are the ones you entered:
+work. Bundle IDs are the ones you entered${showIos ? ' (iOS ids cannot contain `_`,\nso Flutter camelCases the project name there)' : ''}:
 
 $flavorLines
 
@@ -280,7 +363,20 @@ the commands below).
    with release permissions and download its JSON key.
 2. Save it as `android/google-play-service-account.json`
    (already git-ignored — never commit it).
-3. Configure your release **signing** (`android/key.properties` + keystore).
+3. Create your upload keystore (keep a backup: without it you cannot update
+   the app) and `android/key.properties` (git-ignored). `build.gradle` already
+   reads it; without it, release builds are signed with the debug key, which
+   Google Play rejects.
+   ```bash
+   keytool -genkey -v -keystore ~/upload.jks -keyalg RSA -keysize 2048 \\
+     -validity 10000 -alias upload
+   ```
+   ```properties
+   storeFile=/Users/you/upload.jks
+   storePassword=...
+   keyAlias=upload
+   keyPassword=...
+   ```
 4. Build a flavor bundle, e.g. dev:
    ```bash
    flutter build appbundle --flavor dev -t lib/main_dev.dart
@@ -296,12 +392,19 @@ the commands below).
 ## 3. App Store (iOS)
 
 1. Create an **App Store Connect API key** (`.p8`) and note the key id + issuer.
-2. Set them in `ios/fastlane/Appfile` / via env vars.
-3. Set up signing (certificates & provisioning) — consider `fastlane match`.
-4. Deploy to TestFlight:
+2. Export them so uploads do not ask for your Apple ID:
    ```bash
-   cd ios && bundle exec fastlane beta
+   export ASC_KEY_ID=XXXXXXXXXX ASC_ISSUER_ID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+   export ASC_KEY_CONTENT="\$(cat AuthKey_XXXXXXXXXX.p8)"
    ```
+3. Set up signing in Xcode (Runner target, Signing & Capabilities → your team).
+4. Deploy a flavor to TestFlight:
+   ```bash
+   flutter build ios --config-only --release --flavor ${config.flavors.last.flavorName} -t lib/main_${config.flavors.last.entryPoint}.dart
+   cd ios && bundle exec fastlane beta flavor:${config.flavors.last.flavorName}
+   ```
+
+To deploy from GitHub instead of your Mac: `vgv add ci`.
 
 ## Notes
 - Never commit `google-play-service-account.json`, `*.p8`, `*.p12` (git-ignored).

@@ -71,14 +71,15 @@ The CLI asks you for:
 1. **Project details** — name (e.g. `my_awesome_app`) + organization (e.g. `com.example`)
 2. **Platforms** — Mobile (Android/iOS), Web, Desktop (Windows/macOS/Linux), or a custom selection
 3. **Native flavors** *(mobile)* — `dev` / `staging` / `prod` with native build configs + a bundle-id suffix per flavor; pick 1, 2 or 3
-4. **Fastlane** *(mobile, optional)* — CI/CD lanes for Play Store / TestFlight
-5. **lefthook** *(optional)* — pre-commit / pre-push git hooks
-6. **Seed color** *(optional)* — a hex color for `ColorScheme.fromSeed` (light + dark)
-7. **App icon** *(optional)* — a 1024px master → launcher icons (with a per-flavor banner on dev/staging)
-8. **Splash screen** *(optional)* — native splash from the seed color + icon
-9. **Desktop window** *(desktop, optional)* — min size + title via `window_manager`
-10. **AI agent rules** *(optional)* — a rules file per agent (Claude / Cursor / Copilot / Gemini / Windsurf / Codex)
-11. **Linter rules** — custom analysis options
+4. **Fastlane** *(mobile, optional)* — deploy lanes per flavor for Play Store / TestFlight
+5. **GitHub Actions** *(optional)* — CI on every PR, plus store deploys when you chose Fastlane
+6. **lefthook** *(optional)* — pre-commit / pre-push git hooks
+7. **Seed color** *(optional)* — a hex color for `ColorScheme.fromSeed` (light + dark)
+8. **App icon** *(optional)* — a 1024px master → launcher icons (with a per-flavor banner on dev/staging)
+9. **Splash screen** *(optional)* — native splash from the seed color + icon
+10. **Desktop window** *(desktop, optional)* — min size + title via `window_manager`
+11. **AI agent rules** *(optional)* — a rules file per agent (Claude / Cursor / Copilot / Gemini / Windsurf / Codex)
+12. **Linter rules** — custom analysis options
 
 At the end you get a **review-and-edit summary**: create, tweak any field, or cancel.
 
@@ -134,12 +135,13 @@ flutter run --flavor dev -t lib/main_dev.dart
 ```bash
 # Quick create with flags (skips the prompts)
 vgv -q -n my_app --org com.example --flavors dev,prod
+vgv -q -n my_app --platforms ios,macos,web
 vgv --dry-run -n my_app            # preview without writing files
 
 # Scaffold into an existing project
 vgv gen feature profile            # full Clean-Architecture feature
 vgv gen model User --from user.json # freezed model + entity from JSON
-vgv gen api Store --from openapi.yaml
+vgv gen api Store --from openapi.yaml # working client (--stub: empty bodies)
 vgv gen bloc Cart --feature cart   # also: page, usecase
 vgv gen brick                      # render your own Mason bricks (lists them)
 
@@ -148,16 +150,23 @@ vgv screenshots web                # visual editor in the browser
 vgv screenshots frames --cloud     # download the device-frame library
 vgv screenshots --init             # scaffold a manifest for the CLI renderer
 
+# Add configuration to a project you already have
+vgv add flavors                    # native dev/staging/prod flavors
+vgv add flavors --flavors staging  # only some, or one more than you have
+
 # Utilities
 vgv doctor                         # check the toolchain (Flutter/Dart/git + optional)
+vgv flutter                        # Flutter in use, latest and recommended
+vgv flutter 3.47.5                 # move this project to another Flutter (FVM)
 vgv deps                           # audit the pinned dependency versions
-vgv config init                    # create a vgv.yaml with default flags
+vgv config init                    # create a vgv.yaml with your presets
 vgv -u                             # update the CLI
 vgv -h                             # full help
 ```
 
-Useful create flags: `--name/-n`, `--org`, `--output/-o`, `--flavors`, `--quick/-q`,
-`--no-git`, `--dry-run`, `--fvm`/`--no-fvm`. Precedence for presets:
+Useful create flags: `--name/-n`, `--org`, `--output/-o`, `--flavors`, `--platforms`, `--quick/-q`,
+`--no-git`, `--dry-run`, `--fvm`/`--no-fvm`,
+`--flutter <version>`. Precedence for presets:
 **flags > `vgv.yaml` > `~/.vgvrc`**.
 
 **FVM:** if `fvm` is installed and the project is pinned (`.fvmrc`/`.fvm/`), vgv
@@ -176,7 +185,7 @@ my_app/
 │   │   └── l10n/ + generated/      # intl_utils
 │   ├── core/
 │   │   ├── config/                 # AppConfiguration / environments
-│   │   ├── states/                 # TStateless / TStatefull
+│   │   ├── states/                 # TStateless / TStateful
 │   │   └── utils/
 │   ├── features/                   # one folder per feature
 │   │   └── <feature>/

@@ -12,13 +12,19 @@ import 'dart:io';
 ///   2. Otherwise auto-detect: `fvm` on the PATH **and** an FVM marker
 ///      (`.fvmrc` or `.fvm/`) in the working directory.
 class FlutterToolchain {
-  const FlutterToolchain({required this.useFvm});
+  const FlutterToolchain({required this.useFvm, this.version});
 
   /// A toolchain that always uses the global SDK.
-  const FlutterToolchain.global() : useFvm = false;
+  const FlutterToolchain.global()
+      : useFvm = false,
+        version = null;
 
   /// Whether commands are prefixed with `fvm`.
   final bool useFvm;
+
+  /// The Flutter version to create a project with. Null uses the one FVM (or
+  /// the PATH) resolves on its own; a pinned project never needs it.
+  final String? version;
 
   /// Builds a toolchain for [workingDirectory].
   ///
@@ -61,12 +67,36 @@ class FlutterToolchain {
   List<String> flutter(List<String> args) =>
       useFvm ? <String>['flutter', ...args] : args;
 
+  /// Like [flutter], for a command that runs before there is a pinned project:
+  /// it asks FVM for [version] by name.
+  List<String> flutterUnpinned(List<String> args) => useFvm && version != null
+      ? <String>['spawn', version!, ...args]
+      : flutter(args);
+
   /// Prefixes [args] for a `dart` command.
   List<String> dart(List<String> args) =>
       useFvm ? <String>['dart', ...args] : args;
 
   /// Human-readable prefix for hints printed to the user (`fvm flutter run …`).
   String get hintPrefix => useFvm ? 'fvm ' : '';
+
+  /// The version of the Flutter SDK this toolchain runs (`3.47.5`), or null
+  /// when it cannot be read.
+  Future<String?> flutterVersion({String? workingDirectory}) async {
+    try {
+      final result = await Process.run(
+        executable,
+        flutter(<String>['--version', '--machine']),
+        workingDirectory: workingDirectory,
+        runInShell: true,
+      );
+      return RegExp(r'"frameworkVersion"\s*:\s*"([^"]+)"')
+          .firstMatch(result.stdout.toString())
+          ?.group(1);
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// The Flutter version FVM has pinned for [dir], when discoverable.
   static String? pinnedVersion(String dir) {

@@ -7,13 +7,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.10.64] - 2026-09-21
-
-### Changes
-- Merge pull request #84 from victorsdd01/develop
-
+## [1.10.64] - 2026-12-27
 
 ### Added
+- **CI/CD with GitHub Actions**: `vgv add ci` on an existing project, or
+  `--ci` / the new prompt when creating one.
+  - `ci.yml`: regenerates the git-ignored code, then analyze, tests and builds
+    (Android, web, iOS) on every PR and push, with the Flutter version of
+    `.fvmrc` or the one you use locally.
+  - `deploy.yml` (when the project has Fastlane and flavors): pushing a tag
+    `v1.2.3` deploys production; Actions → Deploy runs any flavor and store.
+    It names the missing secrets before building.
+  - `ci-config.md` lists every secret with the `gh` command to create it.
+  - Files you edited are kept; re-running after `vgv add fastlane` only adds
+    the deploy workflow.
+- **Choose the Flutter version, and move projects between versions** (with
+  FVM):
+  - `vgv -n my_app --flutter 3.47.5` (or `3.47`, `stable`; also a question of
+    the wizard and `flutter:` in the presets) creates the project with that
+    version and pins it.
+  - `vgv flutter` shows the version in use, the latest and the recommended one.
+  - `vgv flutter 3.47.5` migrates a project: it pins the version, changes only
+    the dependencies that need it, regenerates the code, runs `dart fix` and
+    analyzes. If the dependencies do not resolve, it undoes everything.
+- **Flutter 3.50 (Dart 3.14).** It moved Material out of the framework, to the
+  `material_ui` package: same names, different types, so an app and its
+  packages have to move together.
+  - New projects on 3.50 use `material_ui`, with the form and log packages
+    that match it; 3.47 and 3.44 keep Flutter's own Material.
+  - `vgv flutter 3.50.4` moves a vgv project's imports and packages, and
+    `vgv flutter 3.44.8` brings them back. Other projects keep their imports,
+    which still work, and get an explanation.
+  - `vgv gen` and `vgv screenshots capture` import what the project uses.
+- **The app icon and the splash screen are generated when creating the
+  project**, instead of printing the commands to do it.
+- **Adaptive Android icon**: your icon fills the whole shape, extended with the
+  color of its corner, instead of being shrunk inside a white circle.
+- **`launch.json`**: `vgv add flavors` adds the flavors it was missing, and
+  projects with macOS get an entry per flavor that works there (macOS has no
+  flavors: `--flavor` fails).
+- **`--platforms android,ios,web,windows,macos,linux`** (or `mobile`,
+  `desktop`, `all`) to choose platforms without the wizard.
+- **Presets for every choice** in `vgv.yaml` / `~/.vgvrc`: `platforms`,
+  `fastlane`, `ci`, `lefthook`, `linter`, `splash`, `window`, `agents`, `seed`
+  and `icon`. Unknown settings and invalid values are reported.
+- **`vgv gen api` writes a working client**: it calls the project's
+  `HttpClient` with path, query and body, and registers itself in the
+  injector. `--stub` keeps the empty methods.
+- **`vgv add flavors` completes a project that already has some**:
+  `--flavors staging` adds only the missing one, and says which deploy files
+  to regenerate.
+- **`vgv add` covers every configuration** on an existing project, not just
+  flavors: `fastlane` (lanes per detected flavor, with the project's real
+  Android and iOS ids), `lefthook`, `fvm [--version]`, `icons --from <png>`
+  (and generates them), `splash [--color] [--image]` (and generates it),
+  `seed --color` (vgv theme), `agents [--agents …]` and `window`
+  (window_manager, also on a stock `main.dart`). Each one refuses to
+  overwrite existing files unless `--force`.
+- **Languages in the screenshot editor** (`vgv screenshots web`), matching
+  the manifest engine's `locales`: each language keeps its own headline and
+  subtitle; with several, "Download" saves one PNG per language and "Save to
+  project" writes `out/<locale>/…`. The server only accepts plain language
+  codes for that folder.
+- **`--fastlane`** configures Fastlane when creating a project without the
+  interactive prompts (`vgv -q -n my_app --fastlane`).
+- **Merge-back workflow** (`.github/workflows/merge-back.yml`): after every
+  push to `main`, opens a `main → develop` PR when `develop` is behind, so the
+  release bump never leaves `develop` stale again.
 - **FVM support.** Flutter/Dart were invoked directly, so an FVM-pinned project
   silently built with whatever global SDK was on the PATH. The CLI now resolves
   the toolchain: `--fvm` / `--no-fvm` win, otherwise it auto-detects (`fvm` on
@@ -176,6 +236,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   TStateless/TStatefull, no `setState`, intl_utils, GoRouter).
 
 ### Changed
+- `vgv screenshots frames --cloud` downloads 6 frames at a time with a shared
+  HTTP client: the 178-frame library takes ~50s instead of ~2 minutes, and
+  each frame still retries with backoff.
 - **Refreshed the generated project's dependencies.** Pins had drifted badly;
   they now live in one place (`core/templates/dependency_versions.dart`) and
   were moved to the newest versions that actually resolve against the target
@@ -209,6 +272,121 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   via `tool/generate_version.dart`); "latest" reads the `main` `pubspec.yaml`.
 
 ### Fixed
+- **Generated projects did not compile on Flutter 3.47 / Dart 3.13.** freezed 3
+  emits `final` on constructor parameters (any `List`/`Map` field with a
+  `@Default`), which Dart 3.13 rejects, so `flutter build` failed out of the
+  box. The pins are now chosen from the Dart SDK `flutter create` writes into
+  the new pubspec: Dart 3.13+ gets freezed 4, build_runner 2.16, drift 2.35 and
+  go_router 18; older SDKs keep the previous, verified set.
+  flutter_form_builder stays on 10.x (11.x's `material_ui` `InputDecoration`
+  does not match Flutter's).
+- With FVM, a new project was pinned to the **global** SDK even when a parent
+  folder's `.fvmrc` had made `fvm flutter create` use another one. It is now
+  pinned to the version FVM actually used (nearest `.fvmrc`, then global).
+- **Exit codes**: invalid name/org, a missing Flutter install, and a failed
+  generation now exit with 1 (they exited 0, so CI never noticed). Unknown
+  flags exit with 64 and a one-line error instead of a stack of help text.
+- Running without a terminal (CI, pipes) and without `-n` now fails with a
+  clear message instead of mason_logger's "No terminal attached to stdout";
+  `-n <name>` without a terminal proceeds as if `-q` had been passed.
+- Validation hints ("Must start with a lowercase letter…") were logged at the
+  `detail` level, so nobody ever saw them. They are printed now.
+- `--dry-run` ignored `--flavors` and `--no-git` and always listed all three
+  environments. It now validates the inputs, shows the selected flavors with
+  their bundle IDs and entry points, and the git step.
+- `vgv -h` lists every command (`gen model/api/bloc/page/usecase/brick`,
+  `add flavors`, `deps`, `screenshots web/frames`) and `--[no-]fvm`;
+  `vgv config --help` works.
+- In an FVM-pinned project, `vgv gen …` ran `build_runner` with the global
+  `dart` and `vgv screenshots capture` ran the global `flutter`. The global SDK
+  re-resolved the packages and rewrote `package_config.json` to point at its
+  own Flutter, so the project stopped building. Both now go through `fvm` when
+  the project has a `.fvmrc`, and the printed hints say `fvm dart run …`.
+- **Register/login reported success when nothing was saved.** The generated
+  `AuthRepositoryImpl` ignored the result of `saveUser` (and an exception
+  writing the token), so a broken local database still showed the user as
+  signed in, and the next launch signed them out. Both now fail with the
+  error, which the login/register pages already show.
+- **`flutter test` failed in every generated project.** `flutter create`'s
+  counter smoke test was left in `test/`, but the app it tests is replaced
+  (it also blocked lefthook's `pre-push`). It is removed, and projects now
+  ship a real test for `AuthRepositoryImpl`.
+- **Nobody could sign in on macOS, and no request worked.** The keychain
+  rejected every write (-34018) and the sandbox blocked outgoing connections.
+  Each app now has its own entry in the login keychain, and the network
+  permission.
+- Projects created with FVM pointed VS Code at an SDK link that did not exist
+  until `fvm use`; it is created with the project now. A `settings.json` with
+  comments is no longer replaced.
+- **The log screen of new projects was broken since talker_flutter 5.4.0**
+  (2026-12-22): it moved to `material_ui`, builds fine and fails when opened.
+  talker is held below 5.4, and projects ship a test that opens the screen.
+- **New projects failed their own checks**: 13 analyzer infos and 53
+  unformatted files, so the lefthook pre-commit hook blocked the first commit.
+  They now start clean, and the hooks use FVM's SDK in pinned projects.
+- **The app icon lost the flavors' ribbons on iOS**, and dev/staging kept
+  Flutter's icon: the icon generator points every configuration at the same
+  set. The ribbons are drawn again after it, also on adaptive Android icons.
+- **`flutter test integration_test` hung on iOS with flavors**: the flavor
+  always imposed its own entry point, so the app opened instead of the test.
+  Targets outside `lib/` are now respected.
+- `vgv gen api` sent optional fields without a value as `null`, which many
+  servers reject. Only fields the spec declares nullable are sent that way.
+- The generated `HttpClient` ignored the flavor's base URL, and uncaught async
+  errors were swallowed in silence.
+- The floating log button covered the options of bottom sheets.
+- `vgv gen model`: models from snake_case JSON crashed parsing their own
+  sample; reserved words, keys starting with a digit, repeated keys, mixed
+  int/double and fields missing in some items generated broken code.
+- `vgv gen api`: enums, `allOf`, maps, aliases, unquoted status codes,
+  parameters and request bodies.
+- `vgv gen feature|bloc|page`: names that are reserved words or have accents,
+  digits or several words; `user` was not wired when `admin_user` existed; a
+  failed build_runner exited 0.
+- `vgv add flavors` refused projects whose folder does not match the app id,
+  and broke the build with `$` or `'` in the app name.
+- `vgv add fvm --version` pinned versions that do not exist.
+- `output: ~/x` created a folder called `~`; a broken `vgv.yaml` and unknown
+  commands were ignored; project names and organizations that cannot build
+  (`drift`, `com.new.x`) are rejected with the reason.
+- The wizard repeated its titles on 80-column terminals, and Ctrl+C left the
+  cursor hidden.
+- iPad and Mac posters of `vgv screenshots` drew the device over the text, and
+  `--init` overwrote an edited manifest.
+- **Release builds could not be uploaded to Google Play.** They were signed
+  with the debug key: the Fastlane guide mentioned `android/key.properties`,
+  but nothing read it. `build.gradle(.kts)` now signs releases with it, and
+  falls back to the debug key when it does not exist.
+- The iOS Fastlane lane only deployed production. `fastlane beta flavor:dev`
+  deploys any flavor, uploads with an App Store Connect API key when `ASC_*`
+  is set, and can sign on a clean CI machine.
+- **Projects with Web did not compile for the web.** The generated database
+  used drift's `NativeDatabase` (`dart:ffi`) unconditionally. The connection
+  now goes through a conditional import: SQLite over FFI on mobile/desktop,
+  SQLite as WebAssembly in the browser. When the project includes web, the CLI
+  downloads the `sqlite3.wasm` matching `pubspec.lock` and compiles
+  `web/drift_worker.js` from `tool/drift_worker.dart` (drift's prebuilt worker
+  can bundle older sqlite3 bindings than the resolved package and then fails
+  to link the wasm). If either step fails, it prints the manual step.
+- `flutter_launcher_icons.yaml` listed Windows and macOS for any desktop
+  project, and Android + iOS for any mobile one, ignoring the platforms
+  actually chosen. It now lists only the platforms the project has.
+- **Fastlane pointed at the wrong iOS app** whenever the project name has an
+  `_`. Apple bundle ids cannot contain underscores, so `flutter create`
+  camelCases the name for iOS (`com.acme.my_app` on Android is
+  `com.acme.myApp` on iOS), but `ios/fastlane/Appfile` used the Android id.
+  It now uses the real iOS id, and the summary, `--dry-run` and
+  `fastlane-config.md` show both ids when they differ.
+- The Talker log button sat on top of the bottom `NavigationBar`, covering
+  part of the first tab. It now starts above the bar.
+- `vgv gen api` without `--feature` wrote a broken import in the client
+  (`../../<name>_models.dart` instead of `../../models/<name>_models.dart`), so
+  the generated client did not compile.
+- `vgv gen page` without a bloc imported `injector.dart` without using it
+  (`unused_import` warning in the generated project).
+- Generated `AuthRepositoryImpl.getCurrentUser` no longer triggers
+  `unawaited_return_in_try_block` (explicit `fold` type); same lint fixed in
+  `vgv gen brick`.
 - Generated freezed unions are now `sealed class` (required by freezed 3+).
 - `SecureStorageUtils` drops `encryptedSharedPreferences`, removed in
   flutter_secure_storage 10+ (which encrypts by default).
@@ -237,6 +415,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dead code (unused domain use cases, `VersionChecker` recommendation helpers,
   unused `AnsiColors` constants, the fake update progress bar), versioned build
   artifacts under `templates/blocs/build/`, and stale root dev scripts.
+
+### Changes
+- Merge pull request #84 from victorsdd01/develop
 
 ## [1.10.63] - 2026-09-21
 

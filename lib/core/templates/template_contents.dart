@@ -1,11 +1,9 @@
 class TemplateContents {
   TemplateContents._();
 
-  static const String _core_database_app_database_dart = r'''import 'dart:io';
-import 'package:drift/drift.dart';
-import 'package:drift/native.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:path/path.dart' as p;
+  static const String _core_database_app_database_dart = r'''import 'package:drift/drift.dart';
+
+import 'connection/connection.dart';
 
 part 'app_database.g.dart';
 
@@ -19,7 +17,7 @@ class Users extends Table {
 
 @DriftDatabase(tables: <Type>[Users])
 class AppDatabase extends _$AppDatabase {
-  AppDatabase() : super(_openConnection());
+  AppDatabase() : super(openConnection());
 
   @override
   int get schemaVersion => 1;
@@ -46,12 +44,48 @@ class AppDatabase extends _$AppDatabase {
   Future<List<User>> getAllUsers() => select(users).get();
 }
 
-LazyDatabase _openConnection() => LazyDatabase(() async {
+''';
+  static const String _core_database_connection_connection_dart = r'''// Picks the database backend for the current platform: SQLite through FFI on
+// mobile/desktop, SQLite compiled to WebAssembly in the browser.
+export 'unsupported.dart'
+    if (dart.library.ffi) 'native.dart'
+    if (dart.library.js_interop) 'web.dart';
+''';
+  static const String _core_database_connection_native_dart = r'''import 'dart:io';
+
+import 'package:drift/drift.dart';
+import 'package:drift/native.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+QueryExecutor openConnection() => LazyDatabase(() async {
   final Directory dbFolder = await getApplicationDocumentsDirectory();
   final File file = File(p.join(dbFolder.path, 'app.db'));
   return NativeDatabase(file);
 });
+''';
+  static const String _core_database_connection_web_dart = r'''import 'package:drift/drift.dart';
+import 'package:drift/wasm.dart';
 
+/// Needs `web/sqlite3.wasm` (from the release of the resolved `sqlite3`) and
+/// `web/drift_worker.js` (compiled from `tool/drift_worker.dart`). vgv sets
+/// both up when it creates the project; redo it after upgrading drift or
+/// sqlite3 — see https://drift.simonbinder.eu/platforms/web/.
+QueryExecutor openConnection() => DatabaseConnection.delayed(
+  Future<DatabaseConnection>(() async {
+    final WasmDatabaseResult result = await WasmDatabase.open(
+      databaseName: 'app',
+      sqlite3Uri: Uri.parse('sqlite3.wasm'),
+      driftWorkerUri: Uri.parse('drift_worker.js'),
+    );
+    return result.resolvedExecutor;
+  }),
+);
+''';
+  static const String _core_database_connection_unsupported_dart = r'''import 'package:drift/drift.dart';
+
+QueryExecutor openConnection() =>
+    throw UnsupportedError('No database implementation for this platform.');
 ''';
   static const String _core_core_dart = r'''// Core layer exports
 export 'errors/failures.dart';
@@ -70,6 +104,8 @@ import '../utils/secure_storage_utils.dart';
 import 'package:pretty_dio_logger/pretty_dio_logger.dart';
 import 'package:talker_dio_logger/talker_dio_logger.dart';
 
+// The HTTP verbs keep their wire spelling on purpose.
+// ignore: constant_identifier_names
 enum RequestType { GET, POST, PUT, DELETE, PATCH }
 
 class RefreshTokenAuthException implements Exception {
@@ -384,7 +420,7 @@ class _PendingRequest {
 ''';
   static const String _core_enums_server_status_dart = r'''enum ServerStatus {
   none,
-  conection_refused,
+  connectionRefused,
   available,
   unavailable;
 }
@@ -400,6 +436,12 @@ class SecureStorageUtils {
     iOptions: IOSOptions(
       accessibility: KeychainAccessibility.first_unlock_this_device,
     ),
+    // Without a provisioning profile, the macOS data-protection keychain
+    // rejects every write (-34018), so this uses the login keychain. Its
+    // entries are shared by name between apps: accountName keeps them apart.
+    // Until you set a signing team in Xcode, macOS asks for permission again
+    // after each rebuild.
+    mOptions: MacOsOptions(accountName: '{{project_name}}', usesDataProtectionKeychain: false),
   );
 
   Future<void> write(String key, String value) => _storage.write(key: key, value: value);
@@ -477,11 +519,11 @@ class ToastUtil {
 import 'package:flutter/material.dart';
 import '../../application/generated/l10n.dart';
 
-abstract class TStateless<Bloc extends BlocBase<dynamic>?>
+abstract class TStateless<B extends BlocBase<dynamic>?>
     extends StatelessWidget {
   const TStateless({super.key});
 
-  Bloc get bloc;
+  B get bloc;
 
   Widget bodyWidget(
     BuildContext context,
@@ -503,13 +545,13 @@ import '../../application/generated/l10n.dart';
 
 abstract class TStateful<
   T extends StatefulWidget,
-  Bloc extends BlocBase<dynamic>?
+  B extends BlocBase<dynamic>?
 > extends State<T> with AutomaticKeepAliveClientMixin {
   
   @override
   bool get wantKeepAlive => false;
 
-  Bloc get bloc;
+  B get bloc;
 
   Widget bodyWidget(
     BuildContext context,
@@ -1253,11 +1295,11 @@ part 'home_event.dart';
 part 'home_state.dart';
 
 class HomeBloc extends HydratedBloc<HomeEvent, HomeState> {
-  final HomeUseCases _homeUseCases;
+  final HomeUseCases _useCases;
 
   HomeBloc({
     required HomeUseCases homeUseCases,
-  }) : _homeUseCases = homeUseCases,
+  }) : _useCases = homeUseCases,
        super(const HomeState()) {
     on<_Initialized>(_onInitialized);
     on<_ResetSuccessAndErrorStatus>(_onResetSuccessAndErrorStatus);
@@ -1282,7 +1324,7 @@ class HomeBloc extends HydratedBloc<HomeEvent, HomeState> {
       failure: null,
     ));
     
-    final Either<Failure, List<HomeEntity>> result = await _homeUseCases.fetchData();
+    final Either<Failure, List<HomeEntity>> result = await _useCases.fetchData();
     
     result.fold(
       (Failure failure) {
@@ -1459,7 +1501,7 @@ class HomePage extends TStateless<AuthBloc> {
               ),
               const SizedBox(height: 48),
               Text(
-                '${translation.welcomeBack}!',
+                translation.welcomeBack,
                 style: theme.textTheme.titleLarge,
               ),
             ],
@@ -1492,16 +1534,16 @@ abstract interface class AuthLocalDataSource {
 }
 
 class AuthLocalDataSourceImpl implements AuthLocalDataSource {
-  final AppDatabase _database;
+  final AppDatabase _appDatabase;
 
   AuthLocalDataSourceImpl({
     required AppDatabase database,
-  }) : _database = database;
+  }) : _appDatabase = database;
 
   @override
   Future<Either<Failure, UserModel?>> getUserByEmail(String email) async {
     try {
-      final User? user = await _database.getUserByEmail(email);
+      final User? user = await _appDatabase.getUserByEmail(email);
       if (user == null) {
         return const Right<Failure, UserModel?>(null);
       }
@@ -1521,9 +1563,9 @@ class AuthLocalDataSourceImpl implements AuthLocalDataSource {
   @override
   Future<Either<Failure, void>> saveUser(UserModel user) async {
     try {
-      final User? existingUser = await _database.getUserByEmail(user.email);
+      final User? existingUser = await _appDatabase.getUserByEmail(user.email);
       if (existingUser != null) {
-        await _database.updateUser(
+        await _appDatabase.updateUser(
           User(
             id: existingUser.id,
             email: user.email,
@@ -1533,7 +1575,7 @@ class AuthLocalDataSourceImpl implements AuthLocalDataSource {
           ),
         );
       } else {
-        await _database.insertUser(
+        await _appDatabase.insertUser(
           UsersCompanion(
             email: Value<String>(user.email),
             name: Value<String?>(user.name),
@@ -1550,7 +1592,7 @@ class AuthLocalDataSourceImpl implements AuthLocalDataSource {
   @override
   Future<Either<Failure, void>> deleteUser(String userId) async {
     try {
-      await _database.deleteUser(int.parse(userId));
+      await _appDatabase.deleteUser(int.parse(userId));
       return const Right<Failure, void>(null);
     } catch (e) {
       return Left<Failure, void>(CacheFailure(message: 'Failed to delete user: $e'));
@@ -1560,7 +1602,7 @@ class AuthLocalDataSourceImpl implements AuthLocalDataSource {
   @override
   Future<Either<Failure, List<UserModel>>> getAllUsers() async {
     try {
-      final List<User> users = await _database.getAllUsers();
+      final List<User> users = await _appDatabase.getAllUsers();
       final List<UserModel> models = users.map((User user) => UserModel(
         id: user.id.toString(),
         email: user.email,
@@ -1577,7 +1619,7 @@ class AuthLocalDataSourceImpl implements AuthLocalDataSource {
   @override
   Future<Either<Failure, void>> clearUsers() async {
     try {
-      await _database.clearUsers();
+      await _appDatabase.clearUsers();
       return const Right<Failure, void>(null);
     } catch (e) {
       return Left<Failure, void>(CacheFailure(message: 'Failed to clear users: $e'));
@@ -1666,15 +1708,9 @@ class AuthRepositoryImpl implements AuthRepository {
   Future<Either<Failure, UserEntity>> login(String email, String password) async {
     final Either<Failure, UserModel> result = await authRemoteDataSource.login(email, password);
 
-    return result.fold(
-      Left.new,
-      (UserModel model) async {
-        await authLocalDataSource.saveUser(model);
-        if (model.token != null) {
-          await secureStorageUtils.write('token', model.token!);
-        }
-        return Right<Failure, UserEntity>(UserEntity.fromModel(model));
-      },
+    return result.fold<Future<Either<Failure, UserEntity>>>(
+      (Failure failure) async => Left<Failure, UserEntity>(failure),
+      _persistSession,
     );
   }
 
@@ -1682,16 +1718,32 @@ class AuthRepositoryImpl implements AuthRepository {
   Future<Either<Failure, UserEntity>> register(String email, String password, String? name) async {
     final Either<Failure, UserModel> result = await authRemoteDataSource.register(email, password, name);
 
-    return result.fold(
-      Left.new,
-      (UserModel model) async {
-        await authLocalDataSource.saveUser(model);
-        if (model.token != null) {
-          await secureStorageUtils.write('token', model.token!);
-        }
-        return Right<Failure, UserEntity>(UserEntity.fromModel(model));
-      },
+    return result.fold<Future<Either<Failure, UserEntity>>>(
+      (Failure failure) async => Left<Failure, UserEntity>(failure),
+      _persistSession,
     );
+  }
+
+  /// Saves the signed-in user locally and stores the session token.
+  ///
+  /// Either step failing fails the login/register: reporting success while
+  /// nothing was persisted would show the user as signed in and then sign
+  /// them out on the next launch.
+  Future<Either<Failure, UserEntity>> _persistSession(UserModel model) async {
+    final Either<Failure, void> saved = await authLocalDataSource.saveUser(model);
+    final Failure? saveFailure = saved.fold((Failure failure) => failure, (void _) => null);
+    if (saveFailure != null) {
+      return Left<Failure, UserEntity>(saveFailure);
+    }
+
+    try {
+      if (model.token != null) {
+        await secureStorageUtils.write('token', model.token!);
+      }
+    } catch (e) {
+      return Left<Failure, UserEntity>(CacheFailure(message: 'Failed to store the session: $e'));
+    }
+    return Right<Failure, UserEntity>(UserEntity.fromModel(model));
   }
 
   @override
@@ -1718,7 +1770,7 @@ class AuthRepositoryImpl implements AuthRepository {
 
       final Either<Failure, List<UserModel>> allUsers = await authLocalDataSource.getAllUsers();
 
-      return allUsers.fold(
+      return allUsers.fold<Either<Failure, UserEntity?>>(
         Left.new,
         (List<UserModel> users) {
           if (users.isEmpty) {
@@ -1859,11 +1911,11 @@ part 'auth_event.dart';
 part 'auth_state.dart';
 
 class AuthBloc extends HydratedBloc<AuthEvent, AuthState> {
-  final AuthUseCases _authUseCases;
+  final AuthUseCases _useCases;
 
   AuthBloc({
     required AuthUseCases authUseCases,
-  }) : _authUseCases = authUseCases,
+  }) : _useCases = authUseCases,
        super(const AuthState()) {
     on<_Login>(_onLogin);
     on<_Register>(_onRegister);
@@ -1891,7 +1943,7 @@ class AuthBloc extends HydratedBloc<AuthEvent, AuthState> {
       failure: null,
     ));
     
-    final Either<Failure, UserEntity> result = await _authUseCases.login(event.email, event.password);
+    final Either<Failure, UserEntity> result = await _useCases.login(event.email, event.password);
     
     result.fold(
       (Failure failure) {
@@ -1922,7 +1974,7 @@ class AuthBloc extends HydratedBloc<AuthEvent, AuthState> {
       failure: null,
     ));
     
-    final Either<Failure, UserEntity> result = await _authUseCases.register(event.email, event.password, event.name);
+    final Either<Failure, UserEntity> result = await _useCases.register(event.email, event.password, event.name);
     
     result.fold(
       (Failure failure) {
@@ -1953,7 +2005,7 @@ class AuthBloc extends HydratedBloc<AuthEvent, AuthState> {
       failure: null,
     ));
     
-    final Either<Failure, void> result = await _authUseCases.logout();
+    final Either<Failure, void> result = await _useCases.logout();
     
     result.fold(
       (Failure failure) {
@@ -1983,7 +2035,7 @@ class AuthBloc extends HydratedBloc<AuthEvent, AuthState> {
       failure: null,
     ));
     
-    final Either<Failure, bool> result = await _authUseCases.isAuthenticated();
+    final Either<Failure, bool> result = await _useCases.isAuthenticated();
     
     if (result.isLeft()) {
       final Failure failure = result.fold((Failure l) => l, (bool r) => throw Exception());
@@ -2007,7 +2059,7 @@ class AuthBloc extends HydratedBloc<AuthEvent, AuthState> {
       return;
     }
     
-    final Either<Failure, UserEntity?> userResult = await _authUseCases.getCurrentUser();
+    final Either<Failure, UserEntity?> userResult = await _useCases.getCurrentUser();
     
     userResult.fold(
       (Failure failure) {
@@ -2793,9 +2845,19 @@ Future<void> main({AppEnvironment? environment}) async {
 
   FlutterError.onError = (FlutterErrorDetails details) {
     FlutterError.presentError(details);
+    if (AppConfiguration.enableLogging) {
+      TalkerService.instance.handle(details.exception, details.stack);
+    }
   };
 
-  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) => true;
+  // Errors outside the widget tree (a Future nobody awaited, a timer…).
+  // Returning true marks them as handled, so report them or they vanish.
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    FlutterError.reportError(
+      FlutterErrorDetails(exception: error, stack: stack, library: 'uncaught async error'),
+    );
+    return true;
+  };
 
   runApp(
     MultiBlocProvider(
@@ -2898,8 +2960,14 @@ class _TalkerOverlayState extends State<_TalkerOverlay> {
   @override
   Widget build(BuildContext context) {
     final MediaQueryData mq = MediaQuery.of(context);
+    // Default: right edge, above the app shell's NavigationBar (80dp) and the
+    // spot of a page FAB. On the left it covers the start of list rows, which
+    // is where bottom sheets put their options.
     final Offset position = _position ??
-        Offset(16, mq.size.height - mq.padding.bottom - _buttonSize - 24);
+        Offset(
+          mq.size.width - mq.padding.right - _buttonSize - 16,
+          mq.size.height - mq.padding.bottom - _buttonSize - 168,
+        );
 
     return Stack(
       children: <Widget>[
@@ -3437,6 +3505,7 @@ class AppConfiguration {
 }
 ''';
   static const String _application_injector_dart = r'''import 'package:get_it/get_it.dart';
+import 'config/app_configuration.dart';
 import '../core/network/http_client.dart';
 import '../core/utils/secure_storage_utils.dart';
 import '../core/database/app_database.dart';
@@ -3486,7 +3555,7 @@ class Injector {
 
   static void _other() {
     registerLazySingleton<HttpClient>(
-      () => HttpClient('https://api.example.com'),
+      () => HttpClient(AppConfiguration.baseUrl),
     );
     registerLazySingleton<SecureStorageUtils>(
       () => SecureStorageUtils(),
@@ -3738,8 +3807,153 @@ void main() {
 }
 ''';
 
+  static const String _test_features_auth_data_repositories_auth_repository_impl_test_dart = r'''import 'package:dartz/dartz.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:{{project_name}}/core/errors/failures.dart';
+import 'package:{{project_name}}/core/utils/secure_storage_utils.dart';
+import 'package:{{project_name}}/features/auth/data/datasources/local/auth_local_datasource.dart';
+import 'package:{{project_name}}/features/auth/data/datasources/remote/auth_remote_datasource.dart';
+import 'package:{{project_name}}/features/auth/data/models/user_model.dart';
+import 'package:{{project_name}}/features/auth/data/repositories/auth_repository_impl.dart';
+import 'package:{{project_name}}/features/auth/domain/entities/user_entity.dart';
+
+const UserModel _user = UserModel(id: '1', email: 'ana@example.com', name: 'Ana', token: 'token-1');
+const CacheFailure _diskFull = CacheFailure(message: 'Failed to save user: disk full');
+
+class _FakeRemote implements AuthRemoteDataSource {
+  @override
+  Future<Either<Failure, UserModel>> login(String email, String password) async => const Right<Failure, UserModel>(_user);
+
+  @override
+  Future<Either<Failure, UserModel>> register(String email, String password, String? name) async => const Right<Failure, UserModel>(_user);
+}
+
+class _FakeLocal implements AuthLocalDataSource {
+  _FakeLocal({this.saveFailure});
+
+  final Failure? saveFailure;
+  final List<UserModel> saved = <UserModel>[];
+
+  @override
+  Future<Either<Failure, void>> saveUser(UserModel user) async {
+    if (saveFailure != null) {
+      return Left<Failure, void>(saveFailure!);
+    }
+    saved.add(user);
+    return const Right<Failure, void>(null);
+  }
+
+  @override
+  Future<Either<Failure, UserModel?>> getUserByEmail(String email) => throw UnimplementedError();
+
+  @override
+  Future<Either<Failure, List<UserModel>>> getAllUsers() => throw UnimplementedError();
+
+  @override
+  Future<Either<Failure, void>> deleteUser(String userId) => throw UnimplementedError();
+
+  @override
+  Future<Either<Failure, void>> clearUsers() => throw UnimplementedError();
+}
+
+class _FakeSecureStorage extends SecureStorageUtils {
+  _FakeSecureStorage({this.failWrites = false});
+
+  final bool failWrites;
+  final Map<String, String> values = <String, String>{};
+
+  @override
+  Future<void> write(String key, String value) async {
+    if (failWrites) {
+      throw Exception('keychain locked');
+    }
+    values[key] = value;
+  }
+
+  @override
+  Future<String?> read(String key) async => values[key];
+}
+
+void main() {
+  late _FakeLocal local;
+  late _FakeSecureStorage storage;
+
+  AuthRepositoryImpl repository() => AuthRepositoryImpl(
+        authRemoteDataSource: _FakeRemote(),
+        authLocalDataSource: local,
+        secureStorageUtils: storage,
+      );
+
+  setUp(() {
+    local = _FakeLocal();
+    storage = _FakeSecureStorage();
+  });
+
+  test('register saves the user and the session token', () async {
+    final Either<Failure, UserEntity> result = await repository().register('ana@example.com', 'secret', 'Ana');
+
+    expect(result.isRight(), isTrue);
+    expect(local.saved.single.email, 'ana@example.com');
+    expect(storage.values['token'], 'token-1');
+  });
+
+  test('register fails when the user cannot be saved locally', () async {
+    local = _FakeLocal(saveFailure: _diskFull);
+
+    final Either<Failure, UserEntity> result = await repository().register('ana@example.com', 'secret', 'Ana');
+
+    expect(result, const Left<Failure, UserEntity>(_diskFull));
+    expect(storage.values, isEmpty);
+  });
+
+  test('login fails when the user cannot be saved locally', () async {
+    local = _FakeLocal(saveFailure: _diskFull);
+
+    final Either<Failure, UserEntity> result = await repository().login('ana@example.com', 'secret');
+
+    expect(result, const Left<Failure, UserEntity>(_diskFull));
+    expect(storage.values, isEmpty);
+  });
+
+  test('login fails when the session token cannot be stored', () async {
+    storage = _FakeSecureStorage(failWrites: true);
+
+    final Either<Failure, UserEntity> result = await repository().login('ana@example.com', 'secret');
+
+    expect(result.isLeft(), isTrue);
+    result.fold(
+      (Failure failure) => expect(failure, isA<CacheFailure>()),
+      (UserEntity _) => fail('expected a failure'),
+    );
+  });
+}
+''';
+
+  static const String _test_core_services_talker_screen_test_dart = r'''import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:talker_flutter/talker_flutter.dart';
+
+void main() {
+  // Opened by the floating debug button. Guards against dependency updates that
+  // analyze and build fine but break the screen at runtime.
+  testWidgets('the log screen renders inside the app theme', (WidgetTester tester) async {
+    final Talker talker = Talker()..info('hello from a test');
+
+    await tester.pumpWidget(MaterialApp(home: TalkerScreen(talker: talker)));
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('hello from a test'), findsWidgets);
+  });
+}
+''';
+
   static Map<String, String> get templates => {
     'core/database/app_database.dart': _core_database_app_database_dart,
+    'core/database/connection/connection.dart': _core_database_connection_connection_dart,
+    'core/database/connection/native.dart': _core_database_connection_native_dart,
+    'core/database/connection/web.dart': _core_database_connection_web_dart,
+    'core/database/connection/unsupported.dart': _core_database_connection_unsupported_dart,
     'core/core.dart': _core_core_dart,
     'core/network/http_client.dart': _core_network_http_client_dart,
     'core/enums/server_status.dart': _core_enums_server_status_dart,
@@ -3811,5 +4025,16 @@ void main() {
 
   static Map<String, String> getProcessedTemplates(String projectName) {
     return templates.map((key, value) => MapEntry(key, _processTemplate(value, projectName)));
+  }
+
+  /// Files under the project's `test/` directory, keyed relative to it.
+  static Map<String, String> get testTemplates => {
+    'features/auth/data/repositories/auth_repository_impl_test.dart':
+        _test_features_auth_data_repositories_auth_repository_impl_test_dart,
+    'core/services/talker_screen_test.dart': _test_core_services_talker_screen_test_dart,
+  };
+
+  static Map<String, String> getProcessedTestTemplates(String projectName) {
+    return testTemplates.map((key, value) => MapEntry(key, _processTemplate(value, projectName)));
   }
 }

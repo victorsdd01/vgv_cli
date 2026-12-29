@@ -1,0 +1,4 @@
+# Several suites change Directory.current, which belongs to the whole process:
+# run side by side they delete each other's working directory and fail (or
+# hang) at random.
+concurrency: 1
