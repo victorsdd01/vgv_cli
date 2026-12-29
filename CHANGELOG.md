@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.65] - 2026-12-29
+
+### Changes
+- Merge pull request #86 from victorsdd01/develop
+
 ## [1.10.64] - 2026-12-27
 
 ### Added
